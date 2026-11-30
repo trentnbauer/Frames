@@ -275,6 +275,7 @@ export function registerAdmin(app: FastifyInstance, x: Ctx) {
 
   // CrowdSec: block the addresses it has banned, and manage those bans here. The bouncer key and machine password are write-only.
   const crowdsec = (req: any) => { const c = loadCrowdsec(sys); return { ...c, hasKey: hasCsKey(sys), hasMachinePassword: !!getSecret(sys, 'crowdsecMachine'), disabledByEnv: csDisabledByEnv(), yourIp: plainIp(req.ip) }; };
+  const noTrailingSlash = (u: string) => { let e = u.length; while (e && u[e - 1] === '/') e--; return u.slice(0, e); }; // linear: a regex here is slow on many slashes
   app.get('/api/admin/crowdsec', async (req) => crowdsec(req));
   app.put('/api/admin/crowdsec', async (req, rep) => {
     const b = (req.body ?? {}) as Row;
@@ -282,7 +283,7 @@ export function registerAdmin(app: FastifyInstance, x: Ctx) {
     const cur = loadCrowdsec(sys);
     const next = {
       enabled: typeof b.enabled === 'boolean' ? b.enabled : cur.enabled, report: typeof b.report === 'boolean' ? b.report : cur.report,
-      lapiUrl: typeof b.lapiUrl === 'string' ? b.lapiUrl.trim().replace(/\/+$/, '') : cur.lapiUrl, machineId: typeof b.machineId === 'string' ? b.machineId.trim().slice(0, 200) : cur.machineId,
+      lapiUrl: typeof b.lapiUrl === 'string' ? noTrailingSlash(b.lapiUrl.trim()) : cur.lapiUrl, machineId: typeof b.machineId === 'string' ? b.machineId.trim().slice(0, 200) : cur.machineId,
       failure: b.failure === 'pass' || b.failure === 'ban' ? b.failure : cur.failure,
     } as const;
     if (b.failure !== undefined && b.failure !== next.failure) return rep.code(400).send({ error: 'Choose pass or ban.' });
