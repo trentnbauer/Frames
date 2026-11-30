@@ -48,6 +48,7 @@ services:
       PORTFOLIO_HOSTNAME: ${PORTFOLIO_HOSTNAME:-}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-}
       TURNSTILE_DISABLE: ${TURNSTILE_DISABLE:-}
+      CROWDSEC_DISABLE: ${CROWDSEC_DISABLE:-}
       BACKUP_DIR: /backups
     volumes:
       # Your photographs. Read-only: Frames never writes to them.
