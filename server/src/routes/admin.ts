@@ -8,9 +8,10 @@ import type { Ctx, Row } from '../ctx.js';
 import { getSetting, setSetting, type DB } from '../db.js';
 import { buildEnvFile, collectEnvConfig, envConfigLoaded, isSecretName, isStateVar, snapshot } from '../envConfig.js';
 import { AI_TYPES, aiType, applySource, BadSetting, isReady, loadSources, newSource, removeSourceKey, saveSources, setSourceKey, sourceKey, whyNotReady, type AiSource } from '../aisources.js';
-import { ping } from '../ai.js';
+import { getSecret, ping } from '../ai.js';
 import { pipeline } from 'node:stream/promises';
 import { delayLeft, hasSecret, loadTurnstile, saveTurnstile } from '../turnstile.js';
+import { addBan, covers, disabledByEnv as csDisabledByEnv, hasKey as hasCsKey, listDecisions, loadCrowdsec, plainIp, removeBan, saveCrowdsec, setKeys as setCsKeys, target as csTarget, test as csTest } from '../crowdsec.js';
 import { footer, sendMail, smtpHealthy } from '../email.js';
 import { envBool } from '../env.js';
 import { tarOf } from '../backup.js';
@@ -270,6 +271,42 @@ export function registerAdmin(app: FastifyInstance, x: Ctx) {
     if (next.enabled && (!next.siteKey || !(hasSecret(sys) || (typeof b.secret === 'string' && b.secret.trim())))) return rep.code(400).send({ error: 'Enter the site key and the secret key from Cloudflare first.' });
     saveTurnstile(sys, { enabled: typeof b.enabled === 'boolean' ? b.enabled : undefined, siteKey: typeof b.siteKey === 'string' ? b.siteKey : undefined, signin: typeof b.signin === 'boolean' ? b.signin : undefined, shares: typeof b.shares === 'boolean' ? b.shares : undefined, secret: typeof b.secret === 'string' ? b.secret : undefined });
     return turnstile();
+  });
+
+  // CrowdSec: block the addresses it has banned, and manage those bans here. The bouncer key and machine password are write-only.
+  const crowdsec = (req: any) => { const c = loadCrowdsec(sys); return { ...c, hasKey: hasCsKey(sys), hasMachinePassword: !!getSecret(sys, 'crowdsecMachine'), disabledByEnv: csDisabledByEnv(), yourIp: plainIp(req.ip) }; };
+  app.get('/api/admin/crowdsec', async (req) => crowdsec(req));
+  app.put('/api/admin/crowdsec', async (req, rep) => {
+    const b = (req.body ?? {}) as Row;
+    for (const k of ['lapiUrl', 'machineId', 'key', 'machinePassword']) if (b[k] !== undefined && typeof b[k] !== 'string') return rep.code(400).send({ error: 'Those settings must be text.' });
+    const cur = loadCrowdsec(sys);
+    const next = {
+      enabled: typeof b.enabled === 'boolean' ? b.enabled : cur.enabled, report: typeof b.report === 'boolean' ? b.report : cur.report,
+      lapiUrl: typeof b.lapiUrl === 'string' ? b.lapiUrl.trim().replace(/\/+$/, '') : cur.lapiUrl, machineId: typeof b.machineId === 'string' ? b.machineId.trim().slice(0, 200) : cur.machineId,
+      failure: b.failure === 'pass' || b.failure === 'ban' ? b.failure : cur.failure,
+    } as const;
+    if (b.failure !== undefined && b.failure !== next.failure) return rep.code(400).send({ error: 'Choose pass or ban.' });
+    if (next.lapiUrl && (next.lapiUrl.length > 500 || !/^https?:\/\/[^\s/?#]+$/i.test(next.lapiUrl))) return rep.code(400).send({ error: 'The Local API address is a full address with no path, like http://crowdsec:8080.' });
+    if (next.enabled && (!next.lapiUrl || !(hasCsKey(sys) || (typeof b.key === 'string' && b.key.trim())))) return rep.code(400).send({ error: 'Enter the Local API address and the bouncer key first.' });
+    saveCrowdsec(sys, next);
+    setCsKeys(sys, b.key as string | undefined, b.machinePassword as string | undefined);
+    return crowdsec(req);
+  });
+  app.post('/api/admin/crowdsec/test', async () => csTest(sys));
+  app.get('/api/admin/crowdsec/decisions', async (_req, rep) => { try { return await listDecisions(sys); } catch (e) { return rep.code(400).send({ error: (e as Error).message }); } });
+  const DURATIONS = new Set(['1h', '4h', '24h', '168h', '720h']);
+  app.post('/api/admin/crowdsec/decisions', async (req, rep) => {
+    const b = (req.body ?? {}) as Row, t = csTarget(b.value);
+    if (!t) return rep.code(400).send({ error: 'Enter an IP address, or a range such as 203.0.113.0/24.' });
+    if (!DURATIONS.has(String(b.duration))) return rep.code(400).send({ error: 'Choose how long the ban lasts.' });
+    if (covers(t, req.ip)) return rep.code(400).send({ error: 'That would block you: it covers the address you are using now.' });
+    const reason = typeof b.reason === 'string' && b.reason.trim() ? b.reason.trim().slice(0, 200) : `Blocked in Frames by ${me(req).name || me(req).email || 'an administrator'}`;
+    try { await addBan(sys, t, String(b.duration), reason); return { ok: true }; } catch (e) { return rep.code(400).send({ error: (e as Error).message }); }
+  });
+  app.delete('/api/admin/crowdsec/decisions/:id', async (req, rep) => {
+    const id = Number((req.params as Row).id);
+    if (!Number.isSafeInteger(id) || id < 1) return rep.code(400).send({ error: 'No such ban.' });
+    try { await removeBan(sys, id); return { ok: true }; } catch (e) { return rep.code(400).send({ error: (e as Error).message }); }
   });
 
   // ---------- administrators ----------

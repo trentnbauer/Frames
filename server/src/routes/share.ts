@@ -16,6 +16,7 @@ import { queueMail } from '../mailEvents.js';
 import { serveDerivative } from '../imageServe.js';
 import { humanCookie, verifyToken } from '../turnstile.js';
 import { FRAME_COLOURS, parseLayout } from '../layout.js';
+import { failedSignIn } from '../crowdsec.js';
 
 /**
  * Share links: a public address (/s/<token>) for one collection or one photoshoot, so someone without a login
@@ -501,6 +502,7 @@ export function registerShare(app: FastifyInstance, x: Ctx) {
       pinFails.set(k, f);
       return f;
     };
+    failedSignIn(x.sys, req.ip);
     const f = bump(key, PIN_TRIES), byIp = bump(ipKey, PIN_IP_TRIES);
     if (byIp.until > Date.now() && f.until <= Date.now()) { f.until = byIp.until; f.n = 0; }
     if (pinFails.size > 5000) for (const [k, v] of pinFails) if (v.until < Date.now() && !v.n) pinFails.delete(k);

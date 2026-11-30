@@ -34,6 +34,7 @@
 - [Signing in](Sign-in)
 - [People and libraries](People-and-libraries)
 - [Security](Security)
+- [CrowdSec](CrowdSec)
 - [Cloudflare tunnel](Cloudflare-tunnel)
 - [Backup and restore](Backup-and-restore)
 - [Off-server backups](Off-server-backups)
