@@ -14,7 +14,7 @@
     "test": "vitest run"
   },
   "overrides": {
-    "glob": "^14.0.3"
+    "glob": "^14.0.7"
   },
   "dependencies": {
     "@fastify/multipart": "^10.1.8",
