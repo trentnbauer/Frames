@@ -7,8 +7,8 @@ import { useStatus } from '../components/AddPhotos';
 import { useStore } from '../store';
 import { useTodoTotal } from './TodoList';
 
-/** The paths the floating tab bar belongs to: the five tab roots. Detail screens (a photo, a shoot, notifications…) are pages above it. */
-export const TAB_PATHS: Record<string, 'home' | 'library' | 'todo' | 'comps' | 'gear'> = { '/': 'home', '/library': 'library', '/shoots': 'library', '/todo': 'todo', '/collections': 'comps', '/gear': 'gear' };
+/** The paths the floating tab bar belongs to: the four tab roots. Detail screens (a photo, a shoot, notifications…) are pages above it. */
+export const TAB_PATHS: Record<string, 'home' | 'library' | 'todo' | 'comps'> = { '/': 'home', '/library': 'library', '/shoots': 'library', '/todo': 'todo', '/collections': 'comps' };
 
 /** Which tab a path belongs to. To do's one-at-a-time view (?task=) is a page above the tab bar, not the tab root. */
 export function tabFor(pathname: string, search = '') {
@@ -22,11 +22,10 @@ const ICON = {
   library: <><rect x="3.5" y="3.5" width="5.5" height="5.5" /><rect x="11" y="3.5" width="5.5" height="5.5" /><rect x="3.5" y="11" width="5.5" height="5.5" /><rect x="11" y="11" width="5.5" height="5.5" /></>,
   todo: <><rect x="3.5" y="3.5" width="13" height="13" rx="2" /><path d="M7 10.2l2.2 2.2L13.2 7.6" strokeLinecap="round" strokeLinejoin="round" /></>,
   comps: <><rect x="6.5" y="6.5" width="10.5" height="8.5" strokeOpacity=".5" /><rect x="3" y="3.5" width="10.5" height="8.5" /></>,
-  gear: <><rect x="2.5" y="6" width="15" height="10" rx="1.5" strokeLinejoin="round" /><path d="M7 6l1.2-2h3.6L13 6" strokeLinejoin="round" /><circle cx="10" cy="11" r="2.8" /></>,
 };
-const TABS: [keyof typeof ICON, string, string][] = [['home', 'Home', '/'], ['library', 'Library', '/library'], ['todo', 'To do', '/todo'], ['comps', 'Compositions', '/collections'], ['gear', 'Gear', '/gear']];
+const TABS: [keyof typeof ICON, string, string][] = [['home', 'Home', '/'], ['library', 'Library', '/library'], ['todo', 'To do', '/todo'], ['comps', 'Compositions', '/collections']];
 
-/** The phone's floating tab bar: Home, Library, To do (with its total), Compositions, Gear. Only on the five tab pages. */
+/** The phone's floating tab bar: Home, Library, To do (with its total), Compositions. Only on the four tab pages. */
 export function PhoneTabBar() {
   const loc = useLocation();
   const nav = useNavigate();
@@ -64,7 +63,8 @@ export function PhoneMeSheet({ name, onClose }: { name: string; onClose: () => v
     { label: 'Notifications', meta: unread ? String(unread) : '', act: go('/notifications') },
     { label: 'Add photos', sub: status.data?.storage.local ? (status.data.storage.cloud ? 'Upload from this phone or sync from the cloud' : 'Upload from this phone') : status.data?.storage.cloud ? 'Sync from the cloud' : 'Storage is not set up yet', act: go('/library?add=1') },
     { label: 'Organise uploads', sub: 'Name new batches as shoots', meta: batches.data?.left ? String(batches.data.left) : '', act: go('/organise') },
-    { label: 'Stats', act: go('/stats'), gap: true },
+    { label: 'Gear & wishlist', act: go('/gear'), gap: true },
+    { label: 'Stats', act: go('/stats') },
     { label: 'Recently removed', meta: Array.isArray(removed.data) && removed.data.length ? String(removed.data.length) : '', act: go('/activity') },
     { label: 'View portfolio', meta: '↗', act: () => { onClose(); void openPortfolio(); } },
     { label: 'Settings', act: go('/settings'), gap: true },

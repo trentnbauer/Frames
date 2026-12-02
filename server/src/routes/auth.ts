@@ -11,6 +11,7 @@ import { queueMail } from '../mailEvents.js';
 import crypto from 'node:crypto';
 import { checkCode, checkSmtp, footer, issueCode, sendMail, smtpHealthy } from '../email.js';
 import { humanCookie } from '../turnstile.js';
+import { failedSignIn } from '../crowdsec.js';
 import fs from 'node:fs';
 import { active as turnstileOn, isHuman, verifyToken } from '../turnstile.js';
 import { avatarPath, displayNameOf } from './profile.js';
@@ -231,7 +232,7 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
     }
     const user = email ? findByEmail(db, email) : null;
     const valid = await checkAccountPassword(db, user?.id ?? null, b.password);
-    if (!valid || !user || getUser(db, user.id)?.disabled !== false || user.disabled || user.invited || user.provider === EMERGENCY_PROVIDER || user.role === 'guest') return rep.code(401).send({ error: 'That email or password is not right.' });
+    if (!valid || !user || getUser(db, user.id)?.disabled !== false || user.disabled || user.invited || user.provider === EMERGENCY_PROVIDER || user.role === 'guest') { failedSignIn(db, req.ip); return rep.code(401).send({ error: 'That email or password is not right.' }); }
     // Reload the setting after the slow hash, so switching the method off takes effect immediately.
     if (!loadAuth(db).password) return rep.code(404).send({ error: 'Password sign-in is disabled on this server.' });
     rep.header('Set-Cookie', withDevice(req, user, sessionCookie(createSession(db, user.id), auth.isSecure(req))));
@@ -304,7 +305,7 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
     const b = (req.body ?? {}) as Row;
     const r = useEmergency(x, b.username, b.password);
     if (r === 'none') return rep.code(404).send({ error: 'There is no emergency login right now.' });
-    if (r === 'wrong') return rep.code(401).send({ error: 'That username or password is not right.' });
+    if (r === 'wrong') { failedSignIn(db, req.ip); return rep.code(401).send({ error: 'That username or password is not right.' }); }
     rep.header('Set-Cookie', withDevice(req, getUser(db, r.userId)!, sessionCookie(createSession(db, r.userId), auth.isSecure(req))));
     return { ok: true };
   });

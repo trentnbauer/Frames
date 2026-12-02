@@ -21,6 +21,7 @@ import { mfaRequired, factorVerified } from './mfa.js';
 import { registerMfa } from './routes/mfa.js';
 import { createAuth, isAuthPath, sessionUser, sessionIdOf } from './auth.js';
 import { active as turnstileOn, anyActive, isHuman } from './turnstile.js';
+import { banned as crowdsecBanned } from './crowdsec.js';
 import { applyEnvConfig } from './envConfig.js';
 import { createTenants, migrateLegacy, tenantProxy, type Tenant } from './tenants.js';
 import { openSystemDb } from './users.js';
@@ -110,6 +111,11 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
     for (const id of ids) { const t = tenants.get(id); if (t && t.db.prepare('SELECT 1 FROM shares WHERE token = ?').get(token)) return t; }
     return null;
   };
+
+  // CrowdSec: a visitor it has banned gets nothing but this answer (the health check stays open for the container's own probe).
+  app.addHook('onRequest', async (req, rep) => {
+    if (req.url !== '/api/health' && (await crowdsecBanned(sys, req.ip))) return rep.code(403).header('Cache-Control', 'no-store').send({ error: 'Your address is blocked on this server.' });
+  });
 
   // ---------- security ----------
   app.addHook('onRequest', async (req, rep) => {

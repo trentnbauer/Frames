@@ -38,13 +38,64 @@ const METHODS: [string, string, string, string, string, string][] = [
 const SESSION: [string, number][] = [['1 day', 1], ['1 week', 7], ['30 days', 30], ['90 days', 90]];
 const EXPIRY: [string, number][] = [['1 week', 7], ['3 weeks', 21], ['3 months', 90], ['Never', 0]];
 
+/* ------------------------------------------------------------ CrowdSec */
+type Cs = { enabled: boolean; lapiUrl: string; machineId: string; failure: 'pass' | 'ban'; report: boolean; hasKey: boolean; hasMachinePassword: boolean; disabledByEnv: boolean; yourIp: string };
+type Ban = { id: number; value: string; scope: string; type: string; origin: string; scenario: string; duration: string };
+const BAN_FOR: [string, string][] = [['1 hour', '1h'], ['4 hours', '4h'], ['1 day', '24h'], ['1 week', '168h'], ['30 days', '720h']];
+/** "3h59m12.5s" as CrowdSec writes time left, shortened to the largest unit or two. */
+const left = (d: string) => { const m = /^(?:(\d+)h)?(?:(\d+)m)?/.exec(d); const h = Number(m?.[1] ?? 0), min = Number(m?.[2] ?? 0); return h >= 48 ? `${Math.round(h / 24)} days` : h ? `${h} h${min ? ` ${min} min` : ''}` : min ? `${min} min` : 'under a minute'; };
+
+function BlockedAddresses({ ctx, cs }: { ctx: Ctx; cs: Cs | null }) {
+  const list = useApi<{ items: Ban[]; community: number }>('/admin/crowdsec/decisions');
+  const [value, setValue] = useState('');
+  const [dur, setDur] = useState('24h');
+  const [reason, setReason] = useState('');
+  const [err, setErr] = useState('');
+  const canWrite = !!cs?.machineId && !!cs?.hasMachinePassword;
+  const add = async () => { setErr(''); try { await api('/admin/crowdsec/decisions', { body: { value: value.trim(), duration: dur, reason } }); ctx.toast(`${value.trim()} is blocked`); setValue(''); setReason(''); list.reload(); } catch (e) { setErr(msg(e)); } };
+  const remove = async (b: Ban) => { if (!(await confirmAction(`Unblock ${b.value}? CrowdSec removes the ban straight away.`, { confirm: 'Unblock' }))) return; try { await api(`/admin/crowdsec/decisions/${b.id}`, { method: 'DELETE' }); ctx.toast(`${b.value} is unblocked`); list.reload(); } catch (e) { ctx.toast(msg(e)); } };
+  const items = list.data?.items ?? [];
+  return (
+    <Modal title="Blocked addresses" sub="The bans CrowdSec holds now. Frames refuses every request from these addresses." width={760} onClose={close(ctx)}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 14 }}>
+        {canWrite ? (
+          <form style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }} onSubmit={(e) => { e.preventDefault(); if (value.trim()) void add(); }}>
+            <input className="field-in" style={{ flex: '1 1 180px', width: 'auto', minWidth: 0 }} value={value} placeholder="203.0.113.7 or 203.0.113.0/24" aria-label="Address or range to block" onChange={(e) => setValue(e.target.value)} />
+            <select className="field-in" style={{ flex: '0 0 auto', width: 'auto' }} value={dur} aria-label="Block for" onChange={(e) => setDur(e.target.value)}>{BAN_FOR.map(([l, v]) => <option key={v} value={v}>{l}</option>)}</select>
+            <input className="field-in" style={{ flex: '1 1 160px', width: 'auto', minWidth: 0 }} value={reason} placeholder="Reason (optional)" aria-label="Reason" maxLength={200} onChange={(e) => setReason(e.target.value)} />
+            <button className="btn primary" type="submit" disabled={!value.trim()}>Block</button>
+          </form>
+        ) : <div style={{ fontSize: 13, color: 'var(--muted)' }}>To block and unblock addresses here, add a CrowdSec machine ID and password in the CrowdSec settings.</div>}
+        {err && <div role="alert" style={{ fontSize: 13, color: 'var(--danger)' }}>{err}</div>}
+        {cs?.yourIp && <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>You are connecting from {cs.yourIp}. Frames will not let you block it.</div>}
+        {list.error ? <div role="alert" style={{ fontSize: 13, color: 'var(--danger)' }}>{list.error}</div>
+          : !list.data ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Asking CrowdSec…</div>
+          : !items.length ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No addresses are blocked.</div>
+          : <div style={{ overflowX: 'auto' }}><table className="cmp-table" style={{ marginTop: 0, fontSize: 13 }}>
+              <thead><tr><th style={{ width: 'auto' }}>Address</th><th style={{ width: 'auto' }}>Why</th><th style={{ width: 'auto' }}>Ends in</th><th style={{ width: 'auto' }}></th></tr></thead>
+              <tbody>{items.map((b) => <tr key={b.id}>
+                <td style={{ fontFamily: "'IBM Plex Mono',monospace", whiteSpace: 'nowrap' }}>{b.value}{b.type !== 'ban' && <span style={{ color: 'var(--muted)' }}> · {b.type}</span>}</td>
+                <td style={{ overflowWrap: 'break-word' }}>{b.scenario || b.origin}</td>
+                <td style={{ whiteSpace: 'nowrap' }}>{left(b.duration)}</td>
+                <td style={{ textAlign: 'right' }}>{canWrite && <button className="btn" onClick={() => void remove(b)} aria-label={`Unblock ${b.value}`}>Unblock</button>}</td>
+              </tr>)}</tbody>
+            </table></div>}
+        {!!list.data?.community && <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>{list.data.community.toLocaleString()} more come from CrowdSec community blocklists. They are enforced but not listed here.</div>}
+      </div>
+    </Modal>
+  );
+}
+
 export function useSignin(ctx: Ctx): Section {
   const a = useApi<{ enabled: boolean; password?: boolean; providers: Prov[]; testedBy: { provider: string } | null; publicUrl: string; disabledByEnv?: boolean }>('/auth/config');
   const inst = useApi<Inst>('/admin/instance');
   const mfa = useApi<{ policy: 'off' | 'admins' | 'members' }>('/auth/mfa');
   const ts = useApi<{ enabled: boolean; siteKey: string; signin: boolean; shares: boolean; hasSecret: boolean; disabledByEnv: boolean; startsInSec?: number }>('/admin/turnstile');
   const saveTs = async (body: object, ok: string) => { await act(ctx, () => api('/admin/turnstile', { method: 'PUT', body }), ok); ts.reload(); };
-  const reload = () => { a.reload(); inst.reload(); ts.reload(); };
+  const cs = useApi<Cs>('/admin/crowdsec');
+  const saveCs = async (body: object, ok: string) => { await act(ctx, () => api('/admin/crowdsec', { method: 'PUT', body }), ok); cs.reload(); };
+  const testCs = async () => { try { const r = await api<{ bouncer: string; machine: string | null }>('/admin/crowdsec/test', { body: {} }); ctx.toast(r.bouncer || r.machine || (r.machine === null ? 'The bouncer key works' : 'The bouncer key and the machine both work')); } catch (e) { ctx.toast(msg(e)); } };
+  const reload = () => { a.reload(); inst.reload(); ts.reload(); cs.reload(); };
   const put = async (body: object) => { await act(ctx, () => api('/admin/instance', { method: 'PUT', body })); inst.reload(); };
   const i = inst.data;
   const configure = (type?: string) => ctx.modal(<Modal title={METHODS.find((m) => m[4] === type)?.[2] ?? "Sign-in methods"} sub="Set up and test this sign-in method." width={760} onClose={() => { ctx.modal(null); reload(); }}><Access focus={type} /></Modal>);
@@ -84,6 +135,17 @@ export function useSignin(ctx: Ctx): Section {
         { id: 'tsSecret', t: 'text', label: 'Secret key', hint: 'Never shown again.', dep: 'tsOn', inputType: 'password', value: '', ph: ts.data?.hasSecret ? 'Saved. Type to replace' : '0x4AAAAAAA…', set: (v: string) => { if (v.trim()) void saveTs({ secret: v }, 'Secret key saved'); } },
         { id: 'tsSignin', t: 'toggle', label: 'On the sign-in page', dep: 'tsOn', value: !!ts.data?.signin, set: (v: boolean) => void saveTs({ signin: v }, 'Saved') },
         { id: 'tsShares', t: 'toggle', label: 'On share links', hint: 'A signed-in person is not asked.', dep: 'tsOn', value: !!ts.data?.shares, set: (v: boolean) => void saveTs({ shares: v }, 'Saved') },
+      ] },
+      { title: 'Blocking · CrowdSec', rows: [
+        { id: 'csOn', t: 'toggle', label: 'Block addresses CrowdSec has banned', hint: cs.data?.disabledByEnv ? 'Switched off by CROWDSEC_DISABLE=true on this server. Remove that setting and restart to use it.' : 'Ask your CrowdSec Security Engine about each visitor and refuse the ones it has banned. Behind a reverse proxy or the tunnel, TRUST_PROXY must be true so Frames sees the visitor’s address.', value: !!cs.data?.enabled, togDisabled: cs.data?.disabledByEnv ? 'Switched off by CROWDSEC_DISABLE=true on this server' : undefined, env: cs.data?.disabledByEnv ? 'CROWDSEC_DISABLE' : undefined, set: (v: boolean) => void saveCs({ enabled: v }, v ? 'CrowdSec blocking is on' : 'CrowdSec blocking is off') },
+        { id: 'csUrl', t: 'text', label: 'Local API address', hint: 'Where Frames reaches CrowdSec, with no path.', value: cs.data?.lapiUrl ?? '', ph: 'http://crowdsec:8080', set: (v: string) => void saveCs({ lapiUrl: v }, 'Address saved') },
+        { id: 'csKey', t: 'text', label: 'Bouncer key', hint: 'From cscli bouncers add frames. Never shown again.', inputType: 'password', value: '', ph: cs.data?.hasKey ? 'Saved. Type to replace' : 'Paste the key', set: (v: string) => { if (v.trim()) void saveCs({ key: v }, 'Bouncer key saved'); } },
+        { id: 'csMachine', t: 'text', label: 'Machine ID', hint: 'Optional, with its password: lets Frames add and remove bans, and report addresses that keep failing to sign in. From cscli machines add frames --auto -f - (it prints the login and password).', value: cs.data?.machineId ?? '', ph: 'frames', set: (v: string) => void saveCs({ machineId: v }, 'Machine ID saved') },
+        { id: 'csPass', t: 'text', label: 'Machine password', hint: 'Never shown again.', inputType: 'password', value: '', ph: cs.data?.hasMachinePassword ? 'Saved. Type to replace' : 'Paste the password', set: (v: string) => { if (v.trim()) void saveCs({ machinePassword: v }, 'Machine password saved'); } },
+        { id: 'csReport', t: 'toggle', label: 'Ban addresses that keep failing to sign in', hint: 'Five wrong passwords, codes or share-link PINs within ten minutes ban the address for four hours. Needs the machine. Addresses on your own network are never reported.', dep: 'csOn', value: !!cs.data?.report, set: (v: boolean) => void saveCs({ report: v }, 'Saved') },
+        { id: 'csFail', t: 'select', label: 'If CrowdSec cannot be reached', hint: 'Blocking everyone is safer but means an outage of CrowdSec is an outage of Frames. Your own network is always let in.', dep: 'csOn', opts: ['Let people in', 'Block everyone'], value: cs.data?.failure === 'ban' ? 'Block everyone' : 'Let people in', set: (v: string) => void saveCs({ failure: v === 'Block everyone' ? 'ban' : 'pass' }, 'Saved') },
+        { id: 'csTest', t: 'button', label: 'Test connection', hint: 'Checks the address, the bouncer key and, if set, the machine.', meta: 'Test', act: () => void testCs() },
+        { id: 'csList', t: 'link', label: 'Blocked addresses', hint: 'See who is blocked, block an address or range, and unblock.', meta: 'Open', act: () => ctx.modal(<BlockedAddresses ctx={ctx} cs={cs.data} />) },
       ] },
       { title: 'Access control', rows: [
         { id: 'requireSignin', t: 'toggle', label: 'Require sign-in', hint: 'Off: anyone who can reach Frames can use it. Test a method first.', value: !!a.data?.enabled && !a.data?.disabledByEnv, env: a.data?.disabledByEnv ? 'AUTH_DISABLE' : undefined, togDisabled: a.data?.disabledByEnv ? 'All sign-in is switched off by AUTH_DISABLE on this server' : undefined, set: async (v: boolean) => { await act(ctx, () => api('/auth/config', { method: 'PUT', body: { enabled: v } })); a.reload(); } },

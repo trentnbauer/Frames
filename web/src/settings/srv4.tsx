@@ -17,9 +17,11 @@ export function useAccessSignin(ctx: Ctx): Section {
 export function useAccessSecurity(ctx: Ctx): Section {
   const s = useSignin(ctx);
   const bot = groupOf(s, 'Bot check · Cloudflare Turnstile');
+  const crowdsec = groupOf(s, 'Blocking · CrowdSec');
   return section('signin', 'Access', 'Who must sign in, and how strongly.', [
     { rows: pick(s, ['requireSignin', 'allowList', 'mfaPolicy', 'session']) },
     ...(bot ? [bot] : []),
+    ...(crowdsec ? [crowdsec] : []),
   ], { notice: s.notice });
 }
 export function useAccessMembers(ctx: Ctx): Section {

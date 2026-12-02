@@ -1,7 +1,7 @@
 import { waitIdle } from './activity.js';
 import fs from 'node:fs';
 import sharp from 'sharp';
-import { getSetting, setSetting, type DB } from './db.js';
+import { getSetting, runTogether, setSetting, type DB } from './db.js';
 import { derivPath, type Cfg } from './ingest.js';
 import { activeConfig, type AiCfg } from './aisources.js';
 import { orderFor, type Job } from './aiJobs.js';
@@ -83,12 +83,11 @@ export const aiConfig = (db: DB): AiCfg | null => activeConfig(db, (getSetting<u
 
 /**
  * Tags and subjects from the model: a list, or text separated by commas, semicolons or new lines. Some models run the whole list together
- * ("dog sign signpost forest nature"); a single entry of four or more words is a list, not a name, so it is split into its words.
- * (A name of up to three words, like "golden hour", is kept whole.)
+ * ("dog sign signpost forest nature", "white car sunset"); see runTogether for which entries are split into their words.
  */
 export const splitNames = (v: unknown): string[] => {
   const parts = Array.isArray(v) ? v.map(String) : typeof v === 'string' ? v.split(/[,;\n]/) : [];
-  return parts.flatMap((s) => { const t = s.trim(); return t.split(/\s+/).length >= 4 ? t.split(/\s+/) : [t]; });
+  return parts.flatMap((s) => { const t = s.trim(); return runTogether(t) ? t.split(/\s+/) : [t]; });
 };
 const clean = (v: unknown, max = 12): string[] => {
   const seen = new Set<string>();
