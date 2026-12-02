@@ -12,7 +12,7 @@ import { Kbd, useShortcuts } from './shortcuts';
 export type GearItem = { id: number; kind: 'own' | 'want'; name: string; type: string; system: string; serial: string; year: number | null; why: string; link: string; price: number | null; rank: number; used?: number };
 export type GearData = { blacklisted: { id: number; name: string; types: string[] }[]; hidden?: { key: string; name: string }[]; own: GearItem[]; want: GearItem[]; found: { name: string; type: string; count: number }[]; prefs: { showWant: boolean; arrange: 'system' | 'type' | 'used' | 'era'; intro?: string; systems?: string[]; currency?: string } };
 
-const TYPE_LABEL: Record<string, string> = { camera: 'Camera', lens: 'Lens', film: 'Film', light: 'Light meter', app: 'App', other: 'Other' };
+export const TYPE_LABEL: Record<string, string> = { camera: 'Camera', lens: 'Lens', film: 'Film', light: 'Light meter', app: 'App', other: 'Other' };
 const TYPES = Object.keys(TYPE_LABEL);
 const ARRANGE: ['system' | 'type' | 'used' | 'era', string][] = [['system', 'System'], ['type', 'Type'], ['used', 'Most used'], ['era', 'Era']];
 const CURRENCIES = ['$', '€', '£', '¥', '₹', 'kr', 'CHF'];
@@ -43,7 +43,7 @@ function groupsOf(own: GearItem[], arrange: GearData['prefs']['arrange'], system
 }
 
 /** Outline chips that choose one value; the chosen one is filled. */
-function Chips({ options, value, onPick, label }: { options: [string, string][]; value: string; onPick: (v: string) => void; label: string }) {
+export function Chips({ options, value, onPick, label }: { options: [string, string][]; value: string; onPick: (v: string) => void; label: string }) {
   return (
     <div role="radiogroup" aria-label={label} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
       {options.map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={value === k} onClick={() => onPick(k)} style={{ height: 32, padding: '0 14px', borderRadius: 999, fontSize: 13.5, background: value === k ? 'var(--btn-bg)' : 'transparent', color: value === k ? 'var(--btn-fg)' : 'var(--text2)', boxShadow: value === k ? 'none' : 'inset 0 0 0 1px var(--outline)', fontWeight: value === k ? 500 : 400 }}>{l}</button>)}

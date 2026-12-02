@@ -1,5 +1,7 @@
 # Gear and wishlist
 
+Open Gear from your account menu (top right), on desktop and on phones. On a phone, **+ Gear** on the Owned view adds an item with its name, type, system, year made and serial number; on the Wishlist view the button is **+ Wishlist**.
+
 ## Discoveries and blocked gear
 
 Found in your photos offers Add to gear and Blocklist as separate actions, with photo counts. Blocklist does not add owned gear.
