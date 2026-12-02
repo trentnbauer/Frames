@@ -7,6 +7,7 @@ import { api, imgUrl, useApi } from '../api';
 import type { Collection, PhotoFull, PhotoLite, Shoot } from '../data';
 import { useStore } from '../store';
 import ProtoMore from '../proto/ProtoMore';
+import { confirmAction } from '../components/dialogs';
 import { AddToComposition } from '../components/AddToComposition';
 import { RemovalReview } from '../components/RemovalReview';
 import ProtoMapPicker from '../proto/ProtoMapPicker';
@@ -151,6 +152,13 @@ function TodoTasks() {
     if (answered) setDone((d) => d + 1);
     skip(); reload();
   };
+  // Removing is never "done": the photo just leaves the line and goes to Recently removed. Originals are not touched.
+  const remove = async () => {
+    if (!p || !await confirmAction('It goes to Recently removed for 30 days, where you can restore it. The original file is not touched.', { title: 'Remove this photo?', confirm: 'Remove', danger: true })) return;
+    const res = await api<{ removed: number }>('/photos/remove', { body: { ids: [p.id], originals: 'keep' } }).catch((e: Error) => { void confirmAction(`Not removed: ${e.message}`, { confirm: 'OK' }); return null; });
+    if (res && !res.removed) { void confirmAction('This photo is in a protected shoot. Turn off protection to remove it.', { confirm: 'OK' }); return; }
+    if (res) { skip(); refreshSummary(); reload(); }
+  };
   const reject = async () => { if (!p) return; await api(`/photos/${p.id}`, { method: 'PATCH', body: { rejectAiDescription: true } }); setDone((d) => d + 1); skip(); reload(); };
   const camMissing = cam.filter((x) => !x).length;
   const meta = taskMeta(r!)!;
@@ -173,7 +181,7 @@ function TodoTasks() {
     tDesc: desc, onDesc: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDesc(e.target.value), tDescHint: 'Describe the photograph in a sentence', useDesc: r === 'ai-desc' ? null : () => { const sg = p?.aiSuggestion?.description; if (sg) setDesc(sg); },
     tDescLabel: r === 'ai-desc' ? '✦ Suggested description' : 'Description', tSaveLabel: r === 'ai-desc' ? 'Accept' : 'Save & next', tReject: r === 'ai-desc' ? reject : null,
     addTag: (name: string) => tagAct(name, 'tag', 'accept'),
-    skipTodo: skip, saveTodo: () => save(),
+    skipTodo: skip, saveTodo: () => save(), removeTodo: remove,
   };
   return frame(
     <>
