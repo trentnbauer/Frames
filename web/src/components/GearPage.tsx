@@ -138,6 +138,9 @@ export function GearPage({ data, reload, blocklisting, blocklistError, onBlockli
   const introTimer = useRef(0);
   const groups = groupsOf(own, arrange, systems);
   const sysOptions = [...new Set([...systems, ...own.map((o) => o.system)])].filter(Boolean);
+  // The order of systems under What I own, which the portfolio's Gear page follows too.
+  const named = groups.map((g) => g.key).filter(Boolean);
+  const moveSystem = (key: string, by: number) => run(async () => { const names = [...named]; const i = names.indexOf(key), j = i + by; if (i < 0 || j < 0 || j >= names.length) return; [names[i], names[j]] = [names[j], names[i]]; await api('/gear/systems/order', { method: 'PUT', body: { names } }); });
   const field = { width: '100%' } as const;
   const rows = want.map((w, i) => (
     <div key={w.id} draggable onDragStart={(e) => { setDrag(w.id); e.dataTransfer.setData('text/plain', String(w.id)); }} onDragOver={(e) => { if (drag !== null) e.preventDefault(); }} onDrop={(e) => { e.preventDefault(); if (drag !== null && drag !== w.id) void reorder(drag, i); setDrag(null); }} onDragEnd={() => setDrag(null)}
@@ -208,6 +211,10 @@ export function GearPage({ data, reload, blocklisting, blocklistError, onBlockli
               <h3 className="serif" style={{ fontSize: 28, lineHeight: 1, fontWeight: 400, margin: 0 }}>{g.title}</h3>
               <span style={{ fontSize: 13.5, color: 'var(--muted)' }}>{metaOf(g.items) || 'Nothing here yet'}</span>
               {arrange === 'system' && g.key && <button onClick={() => setSys({ mode: 'rename', from: g.key, name: g.key })} style={{ fontSize: 12.5, color: 'var(--faint)' }}>Rename</button>}
+              {arrange === 'system' && g.key && named.length > 1 && <span style={{ display: 'inline-flex', gap: 4, alignSelf: 'center' }}>
+                <button disabled={named[0] === g.key} onClick={() => void moveSystem(g.key, -1)} aria-label={`Move ${g.title} up`} title="Move up" style={{ width: 26, height: 26, borderRadius: '50%', boxShadow: 'inset 0 0 0 1px var(--hair)', fontSize: 12, color: 'var(--text2)', opacity: named[0] === g.key ? 0.35 : 1 }}>↑</button>
+                <button disabled={named[named.length - 1] === g.key} onClick={() => void moveSystem(g.key, 1)} aria-label={`Move ${g.title} down`} title="Move down" style={{ width: 26, height: 26, borderRadius: '50%', boxShadow: 'inset 0 0 0 1px var(--hair)', fontSize: 12, color: 'var(--text2)', opacity: named[named.length - 1] === g.key ? 0.35 : 1 }}>↓</button>
+              </span>}
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(250px,1fr))', gap: 12 }}>
               {g.items.map((i) => (
