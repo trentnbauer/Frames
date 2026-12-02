@@ -31,3 +31,15 @@ it('preserves source and destination systems after moving the last item and leav
   expect((await a.post('/api/gear/systems', { name: '' })).status).toBe(400);
   expect((await a.post('/api/gear/systems/rename', { from: null, to: 'x' })).status).toBe(400);
 });
+it('saves the system order, keeps it through a rename and uses it on the portfolio gear page', async () => {
+  for (const [name, system] of [['A body', 'Alpha'], ['B body', 'Bravo'], ['C body', 'Charlie'], ['Loose body', '']]) await a.post('/api/gear/items', { name, type: 'camera', system });
+  expect((await a.put('/api/gear/systems/order', { names: ['Charlie', 'Nope', 'Alpha'] })).body.systems).toEqual(['Charlie', 'Alpha', 'Bravo']);
+  await a.post('/api/gear/systems/rename', { from: 'Alpha', to: 'Aardvark' });
+  expect((await a.get('/api/gear/items')).body.prefs.systems).toEqual(['Charlie', 'Aardvark', 'Bravo']);
+  const { gearJson, gearMarkdown } = await import('./routes/gearitems.js');
+  const db = env.db;
+  expect(gearJson(db).groups.map((g: { title: string }) => g.title)).toEqual(['Charlie', 'Aardvark', 'Bravo', 'Other']);
+  expect(gearMarkdown(db).match(/^## .+$/gm)).toEqual(['## Charlie', '## Aardvark', '## Bravo', '## Other']);
+  expect((await a.put('/api/gear/systems/order', { names: 'Charlie' })).status).toBe(400);
+  expect((await a.put('/api/gear/systems/order', { names: [1] })).status).toBe(400);
+});

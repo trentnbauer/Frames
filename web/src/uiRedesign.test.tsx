@@ -26,6 +26,7 @@ describe('the redesigned screens', () => {
     expect(tabFor('/todo', '')).toBe('todo');
     expect(tabFor('/todo', '?task=tags')).toBeUndefined(); // the one-at-a-time view is a page above the tab bar
     expect(TAB_PATHS['/photo/1']).toBeUndefined(); // a photograph is a page above the tab bar
+    expect(tabFor('/gear')).toBeUndefined(); // Gear is in the account menu, not a tab
   });
   it('shows a shared photoshoot with a download card, filters and a send bar when guests may rate and download', () => {
     const html = renderToStaticMarkup(
