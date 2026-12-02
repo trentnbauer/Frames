@@ -9,6 +9,7 @@ import type { AppCfg } from './ctx.js';
 import { getSetting, setSetting, type DB } from './db.js';
 import { getUser, OWNER_ID, type User } from './users.js';
 import { active } from './turnstile.js';
+import { failedSignIn } from './crowdsec.js';
 
 /**
  * Optional sign-in through OAuth providers (design doc section 2.9).
@@ -318,6 +319,7 @@ export function createAuth(db: DB, cfg: AppCfg) {
     if (pass) return 'ok';
     if (!/^Basic /.test(req.headers.authorization ?? '')) return 'none';
     noteWrong(req.ip);
+    failedSignIn(db, req.ip);
     return lockedOut(req.ip) ? 'limited' : 'wrong';
   };
   const oauthOn = () => oauthEnabled(db);
