@@ -19,3 +19,11 @@ describe('To do: accept an AI description', () => {
     expect(html).not.toContain('>Reject</button>');
   });
 });
+
+describe('To do: remove the photo', () => {
+  it('shows a red Remove… beside Skip on every task card', () => {
+    const html = todo({ removeTodo: () => {} });
+    expect(html).toMatch(/>Skip<\/span><button[^>]*title="Move to Recently removed"[^>]*color:var\(--danger\)[^>]*>.*Warning.*Remove…<\/button>/);
+    expect(todo({ removeTodo: () => {}, tReject: () => {}, tSaveLabel: 'Accept' })).toContain('Remove…');
+  });
+});
