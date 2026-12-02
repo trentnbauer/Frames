@@ -148,7 +148,7 @@ function read(path:string):unknown {
     return [...new Set(names)].map(name=>({name,n:names.filter(x=>x===name).length}));
   }
   if(p==='/gear')return {cameras:[{name:'Digital camera',n:12},{name:'35mm film camera',n:6}],lenses:[{name:'35mm',n:18}]};
-  if(p==='/gear/items')return {want:[],own:[],prefs:{currency:'$'}};
+  if(p==='/gear/items')return {want:[],own:[{id:1,kind:'own',name:'Digital camera',type:'camera',system:'Digital',serial:'',year:2019,why:'',link:'',price:null,rank:0}],found:[{name:'35mm film camera',type:'camera',count:6}],hidden:[],blacklisted:[],prefs:{currency:'$',systems:['Digital']}};
   if(p==='/community/summary')return {enabled:false,waiting:0,showOnHome:false};
   if(p==='/community/stats')return {reviewed:0,shared:0,received:0,average:null,notes:0,you:null,guests:null,community:null,favourites:[]};
   if(p==='/home/notes')return {text:''};
