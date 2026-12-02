@@ -16,6 +16,9 @@ describe('tags from the AI', () => {
     expect(splitNames(['dog sign signpost forest nature', 'moody'])).toEqual(['dog', 'sign', 'signpost', 'forest', 'nature', 'moody']);
     expect(splitNames(null)).toEqual([]);
   });
+  it('three words run together are split too, but two words or a joined name stay whole', () => {
+    expect(splitNames(['white car sunset', 'white car', 'black and white', 'rule of thirds'])).toEqual(['white', 'car', 'sunset', 'white car', 'black and white', 'rule of thirds']);
+  });
 });
 
 describe('tags already stored that way', () => {
@@ -33,6 +36,23 @@ describe('tags already stored that way', () => {
     const names = (db.prepare('SELECT name, source, accepted, kind FROM tags ORDER BY name').all() as any[]);
     expect(names.map((r) => r.name)).toEqual(['dog', 'forest', 'golden hour', 'my own four word tag', 'nature', 'sign', 'signpost']);
     expect(names.find((r) => r.name === 'dog')).toMatchObject({ source: 'ai', accepted: 0, kind: 'tag' });
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  it('three-word suggestions are split, accepted ones and joined names are kept', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'frames-tags-'));
+    const db = openDb(dir);
+    db.prepare("INSERT INTO shoots(id, name, imported_at) VALUES(1, 's', '2026-01-01')").run();
+    db.prepare("INSERT INTO photos(id, shoot_id, path, file, hash, title, file_type, size_bytes, added_at) VALUES(1, 1, 'a.jpg', 'a.jpg', 'h', 'a', 'jpg', 1, '2026-01-01')").run();
+    const ins = db.prepare("INSERT INTO tags(photo_id, name, source, accepted, kind) VALUES(1, ?, 'ai', ?, 'tag')");
+    ins.run('white car sunset', 0);
+    ins.run('car', 1);
+    ins.run('black and white', 0);
+    ins.run('red brick wall', 1);
+    db.pragma('user_version = 16');
+    migrate(db);
+    const rows = db.prepare('SELECT name, accepted FROM tags ORDER BY name').all() as any[];
+    expect(rows).toEqual([{ name: 'black and white', accepted: 0 }, { name: 'car', accepted: 1 }, { name: 'red brick wall', accepted: 1 }, { name: 'sunset', accepted: 0 }, { name: 'white', accepted: 0 }]);
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
