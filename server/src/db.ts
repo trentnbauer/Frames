@@ -89,6 +89,15 @@ const addColumn = (db: DB, table: string, col: string, ddl: string) => { if (!ha
 /** Days in each interval label (the same as schedule.ts, which cannot be imported here: it would be circular through settings). */
 const INTERVAL_DAYS: Record<string, number> = { '1 day': 1, '1 week': 7, '1 month': 30, '3 months': 90, '6 months': 182, '1 year': 365 };
 
+/**
+ * Is a tag from the AI a list run together rather than a name? Three or more words are a list ("white car sunset"), unless a joining
+ * word makes them one name ("black and white", "rule of thirds"). One or two words ("golden hour", "white car") are always a name.
+ */
+export function runTogether(name: string): boolean {
+  const w = name.trim().split(/\s+/);
+  return w.length >= 4 || (w.length === 3 && !/^(and|of|in|on|at|with|by|&)$/i.test(w[1]));
+}
+
 /** Each step runs once, in order, and is safe to re-run. The database version is stored in PRAGMA user_version. */
 export const MIGRATIONS: ((db: DB) => void)[] = [
   // 2: location, analysis, variants, metadata, AI, richer organisation
@@ -476,6 +485,14 @@ export const MIGRATIONS: ((db: DB) => void)[] = [
   (db) => { addColumn(db, 'zines', 'page_count', 'INTEGER NOT NULL DEFAULT 0'); addColumn(db, 'zines', 'candidates', "TEXT NOT NULL DEFAULT '[]'"); },
   // An Instagram carousel is laid out like a zine (slides for pages), so it is kept with them: its kind, and the colour round its photographs.
   (db) => { addColumn(db, 'zines', 'kind', "TEXT NOT NULL DEFAULT 'zine'"); addColumn(db, 'zines', 'colour', "TEXT NOT NULL DEFAULT 'ffffff'"); },
+  // AI suggestions of three words run together ("white car sunset") become one tag each, as 17 did for four; accepted ones are left as the person took them.
+  (db) => {
+    const rows = (db.prepare("SELECT photo_id, name, kind FROM tags WHERE source = 'ai' AND accepted = 0").all() as { photo_id: number; name: string; kind: string }[]).filter((r) => runTogether(r.name));
+    for (const r of rows) {
+      db.prepare('DELETE FROM tags WHERE photo_id = ? AND name = ?').run(r.photo_id, r.name);
+      for (const w of new Set(r.name.split(/\s+/).filter((x) => x && x.length <= 40))) db.prepare("INSERT OR IGNORE INTO tags(photo_id, name, source, accepted, kind) VALUES(?, ?, 'ai', 0, ?)").run(r.photo_id, w, r.kind);
+    }
+  },
   // Zines and carousels share a composition's Progress → Review → Done stages; Done is read-only.
   (db) => { addColumn(db, 'zines', 'stage', "TEXT NOT NULL DEFAULT 'progress'"); },
 ];
