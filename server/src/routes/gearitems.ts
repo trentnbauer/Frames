@@ -20,6 +20,13 @@ export type Prefs = { showWant: boolean; arrange: (typeof ARRANGE)[number]; intr
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
 const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
+/** Group order on the portfolio: by System, the order set on the Gear page, then any others by name, with unassigned ("Other") last; otherwise by name. */
+const groupOrder = (prefs: Prefs) => (a: string, b: string) => {
+  if (prefs.arrange !== 'system') return a.localeCompare(b);
+  const rank = (s: string) => { const i = (prefs.systems ?? []).indexOf(s); return i >= 0 ? i : s === 'Other' ? 1e9 + 1 : 1e9; };
+  return rank(a) - rank(b) || a.localeCompare(b);
+};
+
 /** The text of the portfolio's Gear page, in the person's chosen arrangement. "Most used" falls back to type there. */
 export function gearMarkdown(db: DB): string {
   const prefs = getSetting<Prefs>(db, 'gearPrefs', { showWant: false, arrange: 'system' });
@@ -29,7 +36,7 @@ export function gearMarkdown(db: DB): string {
   const by = new Map<string, Row[]>();
   for (const g of own) (by.get(group(g)) ?? by.set(group(g), []).get(group(g))!).push(g);
   const out: string[] = ['# My gear', ''];
-  for (const [h, items] of [...by.entries()].sort()) out.push(`## ${h}`, '', ...items.map((g) => `- ${g.name}${g.year ? ` (${g.year})` : ''}`), '');
+  for (const [h, items] of [...by.entries()].sort((a, b) => groupOrder(prefs)(a[0], b[0]))) out.push(`## ${h}`, '', ...items.map((g) => `- ${g.name}${g.year ? ` (${g.year})` : ''}`), '');
   // Want to buy comes last, after everything that is owned.
   if (prefs.showWant && want.length) { out.push('## Want to buy', '', ...want.slice(0, 6).map((g, i) => `${i + 1}. ${g.name}${g.why ? ` — ${g.why}` : ''}`), ''); }
   return out.length > 2 ? out.join('\n').trim() : '# My gear\n\nNothing listed yet.';
@@ -44,7 +51,7 @@ export function gearJson(db: DB) {
   const key = prefs.arrange === 'era' ? (g: Row) => (g.year ? `${Math.floor(g.year / 10) * 10}s` : 'Undated') : prefs.arrange === 'system' ? (g: Row) => g.system || 'Other' : (g: Row) => TYPE[g.type] ?? 'Other';
   const by = new Map<string, Row[]>();
   for (const g of own) (by.get(key(g)) ?? by.set(key(g), []).get(key(g))!).push(g);
-  const groups = [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([title, items]) => ({ title, count: items.length, items: items.sort((a, b) => Number(b.type === 'camera') - Number(a.type === 'camera')).map((g) => ({ name: g.name, note: g.year ? String(g.year) : '', tag: TYPE[g.type] ?? '' })) }));
+  const groups = [...by.entries()].sort((a, b) => groupOrder(prefs)(a[0], b[0])).map(([title, items]) => ({ title, count: items.length, items: items.sort((a, b) => Number(b.type === 'camera') - Number(a.type === 'camera')).map((g) => ({ name: g.name, note: g.year ? String(g.year) : '', tag: TYPE[g.type] ?? '' })) }));
   return { currency: prefs.currency ?? '$', intro: prefs.intro ?? '', showWant: prefs.showWant && want.length > 0, want: want.map((w, i) => ({ n: i + 1, name: w.name, price: w.price === null ? '' : String(Math.round(w.price)), url: /^https?:\/\//.test(w.link) ? w.link : '' })), groups, empty: own.length === 0 && want.length === 0 };
 }
 
@@ -165,6 +172,17 @@ export function registerGearItems(app: FastifyInstance, x: Ctx) {
     rememberSystems(name);
     return { name };
   });
+  // The order systems are shown in under What I own and on the portfolio: names first to last. Systems left out keep their place after them.
+  app.put('/api/gear/systems/order', async (req, rep) => {
+    const names = ((req.body ?? {}) as Row).names;
+    if (!Array.isArray(names) || names.length > 500 || names.some((n) => typeof n !== 'string')) return rep.code(400).send({ error: 'Send the system names in order.' });
+    const current = prefs();
+    const known = [...(current.systems ?? []), ...all("SELECT DISTINCT system FROM gear_items WHERE kind = 'own'").map((item) => item.system)].filter(Boolean);
+    const ordered = names.map((n: string) => clean(n, 60)).filter((n: string) => known.includes(n));
+    current.systems = [...new Set([...ordered, ...known])];
+    setSetting(db, 'gearPrefs', current);
+    return { systems: current.systems };
+  });
   // Empty is a real unassigned system, rather than the display label “Other”.
   app.post('/api/gear/systems/rename', async (req, rep) => {
     const b = (req.body ?? {}) as Row;
@@ -173,7 +191,9 @@ export function registerGearItems(app: FastifyInstance, x: Ctx) {
     return db.transaction(() => {
       const renamed = db.prepare("UPDATE gear_items SET system = ? WHERE kind = 'own' AND system = ?").run(to, from).changes;
       const current = prefs();
-      current.systems = [...new Set([...(current.systems ?? []).filter((name) => name !== from), to])];
+      const list = current.systems ?? [];
+      // A renamed system keeps its place in the order.
+      current.systems = [...new Set(list.includes(from) ? list.map((name) => (name === from ? to : name)) : [...list, to])];
       setSetting(db, 'gearPrefs', current);
       return { renamed };
     })();
