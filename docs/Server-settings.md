@@ -4,7 +4,7 @@ Administrators have ten sections under *Settings, Server*. Settings are saved in
 
 | Section | What it holds |
 |---|---|
-| **Sign-in & access** | Methods, two-factor enforcement (off/admins/all members), how long a sign-in lasts, whether anyone may sign up, the defaults for new guest links, the bot check. See [Signing in](Sign-in) and [Security](Security). |
+| **Sign-in & access** | Methods, two-factor enforcement (off/admins/all members), how long a sign-in lasts, whether anyone may sign up, the defaults for new guest links, the bot check, CrowdSec blocking and the list of blocked addresses. See [Signing in](Sign-in), [Security](Security) and [CrowdSec](CrowdSec). |
 | **Members** | Who can sign in, roles, switching someone off and verified administrator factor resets. Members can optionally see each other's shoot names and dates. |
 | **Storage** | Library folders, XMP sidecars, the originals rules and cloud app registrations. Who may connect cloud storage, the fastest sync, a storage cap per person from the cloud, and a **storage limit per person** across local and cloud storage in the Limits tab (an upload over it is refused; nothing already stored is removed; administrators are not limited). |
 | **Backup** | On or off, daily or weekly, how many to keep, Back up now, history and restore, off-server copies. See [Backup and restore](Backup-and-restore). |
