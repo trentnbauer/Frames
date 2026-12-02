@@ -2,11 +2,13 @@ import { confirmAction } from '../components/dialogs';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, useApi } from '../api';
+import { Chips, TYPE_LABEL } from '../components/GearPage';
 import { Sheet } from '../components/Sheet';
-import { Eyebrow, Seg } from './ui';
+import { BackPill, Eyebrow, Seg } from './ui';
 
 type Item = { id: number; kind: 'own' | 'want'; name: string; type: string; system: string; serial: string; year: number | null; why: string; link: string; price: number | null; rank: number };
 type Data = { blacklisted: { id: number; name: string; types: string[] }[]; hidden: { key: string; name: string }[]; own: Item[]; want: Item[]; found: { name: string; type: string; count: number }[]; prefs: { currency?: string; systems?: string[] } };
+type NewGear = { name: string; type: string; system: string; year: string; serial: string };
 type Draft = { id: number | 'new'; name: string; price: string; link: string; why: string };
 
 /** The design's gear icons: a camera body, or a lens as two rings. */
@@ -29,6 +31,7 @@ export function MobileGear() {
   const [open, setOpen] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [err, setErr] = useState('');
+  const [adding, setAdding] = useState<NewGear | null>(null);
   const [allFound, setAllFound] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => { const f = () => g.reload(); window.addEventListener('frames:gear-changed', f); return () => window.removeEventListener('frames:gear-changed', f); }, [g.reload]);
@@ -45,14 +48,21 @@ export function MobileGear() {
   const total = want.reduce((n, w) => n + (w.price ?? 0), 0);
   const move = (id: number, by: number) => run(async () => { const ids = want.map((w) => w.id); const i = ids.indexOf(id), j = i + by; if (j < 0 || j >= ids.length) return; ids.splice(i, 1); ids.splice(j, 0, id); await api('/gear/order', { method: 'PUT', body: { ids } }); });
   const save = () => { if (!draft || !draft.name.trim()) return; const price = draft.price.trim() === '' ? null : Number(draft.price); if (price !== null && !Number.isFinite(price)) { setErr('The price must be a number.'); return; } const body = { name: draft.name.trim(), price, link: draft.link.trim(), why: draft.why.trim() }; void run(async () => { await api(draft.id === 'new' ? '/gear/items' : `/gear/items/${draft.id}`, { method: draft.id === 'new' ? 'POST' : 'PATCH', body: draft.id === 'new' ? { ...body, kind: 'want' } : body }); setDraft(null); }); };
+  const sysOptions = [...new Set([...(d?.prefs.systems ?? []), ...own.map((o) => o.system)])].filter(Boolean);
+  const addGear = () => { if (!adding) return; const y = adding.year.trim() ? Number(adding.year) : null; if (!adding.name.trim()) return; if (y !== null && (!Number.isInteger(y) || y <= 1800 || y >= 2200)) { setErr('Enter a valid year, such as 1977.'); return; } void run(async () => { await api('/gear/items', { body: { kind: 'own', name: adding.name.trim(), type: adding.type, system: adding.system, ...(y ? { year: y } : {}), serial: adding.serial.trim() } }); setAdding(null); }); };
+  const field = { height: 50, border: 0, outline: 'none', borderRadius: 12, padding: '0 14px', background: 'var(--surface)', boxShadow: 'inset 0 0 0 1px var(--outline)', color: 'var(--text)', fontSize: 16, width: '100%', boxSizing: 'border-box' } as const;
+  const label = { display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, color: 'var(--text2)' } as const;
   return (
-    <div className="pscreen ptab headless" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+    <div className="ppage withhead" data-screen-label="Gear" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <div style={{ paddingTop: 4 }}><BackPill /></div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
         <h1 style={{ font: '400 44px/1 var(--serif)', margin: 0 }}>Gear</h1>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><button onClick={() => { setErr(''); setDraft({ id: 'new', name: '', price: '', link: '', why: '' }); }} style={{ height: 40, padding: '0 16px', borderRadius: 999, boxShadow: 'inset 0 0 0 1px var(--outline)', fontSize: 14 }}>+ Wishlist</button></div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{view === 'wish'
+          ? <button onClick={() => { setErr(''); setDraft({ id: 'new', name: '', price: '', link: '', why: '' }); }} style={{ height: 40, padding: '0 16px', borderRadius: 999, boxShadow: 'inset 0 0 0 1px var(--outline)', fontSize: 14 }}>+ Wishlist</button>
+          : <button onClick={() => { setErr(''); setAdding({ name: '', type: 'camera', system: '', year: '', serial: '' }); }} style={{ height: 40, padding: '0 16px', borderRadius: 999, boxShadow: 'inset 0 0 0 1px var(--outline)', fontSize: 14 }}>+ Gear</button>}</div>
       </div>
       <Seg label="Gear view" value={view} options={[['owned', 'Owned'], ['wish', `Wishlist${want.length ? ` · ${want.length}` : ''}`]]} onPick={(v) => { const n = new URLSearchParams(sp); if (v === 'wish') n.set('view', 'wish'); else n.delete('view'); setSp(n, { replace: true }); }} />
-      {err && !draft && <div role="alert" className="reason">{err}</div>}
+      {err && !draft && !adding && <div role="alert" className="reason">{err}</div>}
 
       {view === 'owned' && d && <>
         {d.found.length > 0 && (
@@ -123,6 +133,23 @@ export function MobileGear() {
         </div>
       </>}
       {!d && <p className="muted">{g.error || 'Loading…'}</p>}
+
+      {adding && (
+        <Sheet title="Add gear" sub={adding.system ? `To ${adding.system}` : undefined} onClose={() => setAdding(null)}>
+          <label style={label}>Name<input autoFocus value={adding.name} maxLength={120} placeholder="Camera, lens or accessory" onChange={(e) => setAdding({ ...adding, name: e.target.value })} style={field} /></label>
+          <div style={label}><span>Type</span><Chips label="Type" options={Object.entries(TYPE_LABEL)} value={adding.type} onPick={(t) => setAdding({ ...adding, type: t })} /></div>
+          <label style={label}>System<select value={adding.system} onChange={(e) => setAdding({ ...adding, system: e.target.value })} style={field}><option value="">Unassigned</option>{sysOptions.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: 12 }}>
+            <label style={label}>Year made<input inputMode="numeric" value={adding.year} onChange={(e) => setAdding({ ...adding, year: e.target.value })} style={field} /></label>
+            <label style={label}>Serial number<input value={adding.serial} maxLength={80} onChange={(e) => setAdding({ ...adding, serial: e.target.value })} style={field} /></label>
+          </div>
+          {err && <div role="alert" style={{ fontSize: 13, color: 'var(--danger)' }}>{err}</div>}
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <button onClick={() => setAdding(null)} style={{ height: 46, padding: '0 16px', fontSize: 14, color: 'var(--text2)' }}>Cancel</button>
+            <button disabled={busy || !adding.name.trim()} onClick={addGear} style={{ height: 46, padding: '0 22px', borderRadius: 999, background: 'var(--btn-bg)', color: 'var(--btn-fg)', fontWeight: 500, fontSize: 14.5, opacity: adding.name.trim() ? 1 : 0.4 }}>Add to gear</button>
+          </div>
+        </Sheet>
+      )}
 
       {draft && (
         <Sheet title={draft.id === 'new' ? 'Add to wishlist' : 'Edit wishlist item'} onClose={() => setDraft(null)}>
