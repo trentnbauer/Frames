@@ -19,4 +19,19 @@ A carousel opens in the same editor as a composition and a zine: the name and bi
 
 The slides are made from each photograph's preview (2400 px on its longest side by default, see *Preview quality*), which is already the right way up and developed from RAW. Your originals are never changed. The bin by the name removes the carousel; your photographs stay in Frames.
 
-Posting to Instagram from Frames is not available yet ([issue #489](https://github.com/trentnbauer/Frames/issues/489)).
+## Post to Buffer
+
+**Post to Buffer…**, below Download slides in the **Done** panel, sends the slides to [Buffer](https://buffer.com), which posts them to Instagram as one carousel (a single slide goes as an ordinary post).
+
+1. The first time, Frames asks for a Buffer API key: in Buffer, open **Settings → API**, make a key and paste it in. Frames checks it with Buffer before keeping it. Each person connects their own Buffer account; the key is write-only (never shown again, and left out of backups). **Disconnect Buffer** in the same dialog forgets it.
+2. Choose the Instagram account (only Instagram channels connected in Buffer are listed), write a caption (up to 2,196 characters, Buffer's limit), and choose **Add to queue** (the next free slot in that account's Buffer schedule) or **Save as draft** (to finish and schedule in Buffer).
+
+Buffer cannot take uploaded pictures through its API: it fetches each slide from an address on the internet when the post goes out, which can be days later. So:
+
+- **Frames needs a public https address**, set as the public address under Settings → Sign-in & access (the [Cloudflare tunnel](Cloudflare-tunnel) sets it for you). Without one, Post to Buffer explains what is missing and sends nothing.
+- Frames saves a copy of the slides when you send them and serves them at a secret, unguessable address under `/b/` that needs no sign-in, so Buffer can fetch them. Leave Frames reachable until the post has gone out. Changing the carousel afterwards does not change a post already sent; sending it again makes a new post with its own copy.
+- The copies stay until the carousel is deleted.
+
+If Buffer refuses (a wrong key, a paused or disconnected account, a picture it cannot fetch), the dialog shows Buffer's own message. Instagram personal profiles only allow Buffer's notification publishing; Frames asks for automatic publishing, so for those Buffer may refuse the post. Tested against a stand-in for Buffer's API that answers as its documentation describes, not yet against Buffer itself.
+
+Posting to Instagram directly, without Buffer, is not available yet ([issue #489](https://github.com/trentnbauer/Frames/issues/489)).

@@ -7,6 +7,7 @@ import { pruneRecovery } from './workflowCore.js';
 import { autoRemoveLowRated, removeIfBinned } from './remove.js';
 import { DUE_REVIEW_SQL } from './reviewEligibility.js';
 import { registerZines } from './zine.js';
+import { registerBuffer } from './routes/buffer.js';
 import { noteUse } from './activity.js';
 import { ensureDeriv } from './cache.js';
 import crypto from 'node:crypto';
@@ -148,6 +149,10 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
       }
       r.tenant = tenants.get(v.user.id);
       if (!r.tenant) return rep.code(403).send({ error: 'This account has no library' });
+    } else if (req.url.startsWith('/b/')) {
+      // A carousel slide sent to Buffer: the token starts with its owner's number (see buffer.ts).
+      const m = /^\/b\/([0-9a-z]{1,8})_/.exec(req.url);
+      r.tenant = (m && tenants.get(parseInt(m[1], 36))) || tenants.owner();
     } else if (isPortfolioPath(req.url)) {
       r.tenant = tenants.owner(); // the portfolio at /portfolio/ on the main address is the owner's; everyone else has their own hostname
     } else {
@@ -637,6 +642,7 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
   registerMap(app, ctx);
   registerZines(app, ctx);
   registerShare(app, ctx);
+  registerBuffer(app, ctx);
   registerPortfolio(app, ctx, async (req) => { const v = await auth.verify(req); return v.ok && v.user.role !== 'guest' ? v.user.id : null; });
   registerAuth(app, ctx, auth);
   registerMfa(app, ctx, auth);

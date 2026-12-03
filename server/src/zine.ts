@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Ctx, Row } from './ctx.js';
 import { derivPath } from './ingest.js';
 import { zipOf } from './carousel.js';
+import { forgetBufferSlides } from './buffer.js';
 
 /**
  * Zines: a booklet laid out page by page. A page holds one, two or three photographs, or nothing; a spread is one photograph
@@ -210,6 +211,15 @@ export const parseIds = (v: unknown, max = MAX_CANDIDATES): number[] | null => (
 /** `count` pages laid out as one photograph each, empty: a new zine of that length. */
 const emptyPages = (count: number): ZinePage[] => Array.from({ length: count }, () => ({ layout: 'one', photos: [null] }));
 
+/** A carousel's slides as JPEGs, in order. */
+export async function carouselSlides(x: Ctx, z: { pages: string; page_size: string; margin: number; colour: string }): Promise<Buffer[]> {
+  const live = new Set((x.db.prepare('SELECT id FROM photos WHERE missing = 0').all() as { id: number }[]).map((r) => r.id));
+  const file = (id: number | null) => { if (id == null || !live.has(id)) return null; const f = derivPath(x.cfg, id, 'preview'); return fs.existsSync(f) ? f : null; };
+  const pages = readPages(z.pages), out: Buffer[] = [];
+  for (const p of printedPages(pages, 0, 'carousel')) out.push(await renderPage(p, z.page_size as PageSize, z.margin, file, `#${z.colour}`, p.entry != null ? pages[p.entry] : undefined));
+  return out;
+}
+
 export function registerZines(app: FastifyInstance, x: Ctx) {
   const { db, cfg, num, notFound } = x;
   // A photograph taken out of Frames drops out of the candidates (its page slot just shows empty).
@@ -272,7 +282,9 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
     return dto(next);
   });
   app.delete('/api/zines/:id', async (req, rep) => {
-    if (!db.prepare('DELETE FROM zines WHERE id = ?').run(num((req.params as Row).id)).changes) return notFound(rep);
+    const id = num((req.params as Row).id);
+    if (!db.prepare('DELETE FROM zines WHERE id = ?').run(id).changes) return notFound(rep);
+    forgetBufferSlides(cfg, id);
     return { ok: true };
   });
   const fileOf = () => {
@@ -284,8 +296,7 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
   app.get('/api/zines/:id/zip', async (req, rep) => {
     const z = get((req.params as Row).id);
     if (!z || z.kind !== 'carousel') return notFound(rep);
-    const pages = readPages(z.pages), file = fileOf(), files = [];
-    for (const [i, p] of printedPages(pages, 0, 'carousel').entries()) files.push({ name: `slide-${String(i + 1).padStart(2, '0')}.jpg`, data: await renderPage(p, z.page_size, z.margin, file, `#${z.colour}`, p.entry != null ? pages[p.entry] : undefined) });
+    const files = (await carouselSlides(x, z)).map((data, i) => ({ name: `slide-${String(i + 1).padStart(2, '0')}.jpg`, data }));
     if (!files.length) return rep.code(404).send({ error: 'This carousel has no slides yet.' });
     return rep.type('application/zip').header('Content-Disposition', `attachment; filename="${safeName(z)}.zip"`).header('Cache-Control', 'no-store').send(zipOf(files));
   });

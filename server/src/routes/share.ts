@@ -39,10 +39,10 @@ export const randomPin = () => { let p: string; do { p = String(crypto.randomInt
 const PIN_TRIES = 5, PIN_IP_TRIES = 20, PIN_LOCK_MS = 15 * 60_000;
 const PIN_ERR = 'A PIN is four numbers, not all the same and not a straight run like 1234.';
 
-/** The only addresses served without the login: the share page shell, its assets, and the share API. */
+/** The only addresses served without the login: the share page shell, its assets, the share API, and carousel slides sent to Buffer. */
 export function isPublicPath(url: string): boolean {
   const path = url.split('?')[0];
-  return new RegExp(`^/s/${TOKEN}/?$`).test(path) || new RegExp(`^/s/${TOKEN}/preview\\.jpg$`).test(path) || new RegExp(`^/api/s/${TOKEN}(/|$)`).test(path) || /^\/assets\/[\w.-]+$/.test(path) || path === '/icon.svg' || path === '/theme.js' || path === '/privacy' || /^\/(signin|signup|signed-out|terms)\/?$/.test(path) || /^\/api\/public\/auth(\/[a-z-]+)*\/?$/.test(path);
+  return new RegExp(`^/s/${TOKEN}/?$`).test(path) || new RegExp(`^/s/${TOKEN}/preview\\.jpg$`).test(path) || new RegExp(`^/api/s/${TOKEN}(/|$)`).test(path) || /^\/b\/[0-9a-z]{1,8}_[A-Za-z0-9_-]{22}\/\d{2}\.jpg$/.test(path) || /^\/assets\/[\w.-]+$/.test(path) || path === '/icon.svg' || path === '/theme.js' || path === '/privacy' || /^\/(signin|signup|signed-out|terms)\/?$/.test(path) || /^\/api\/public\/auth(\/[a-z-]+)*\/?$/.test(path);
 }
 export const isSharePath = (url: string) => /^\/(api\/)?s\//.test(url);
 
