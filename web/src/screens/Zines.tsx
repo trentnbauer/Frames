@@ -10,6 +10,7 @@ import { EditableCompositionName } from '../components/EditableCompositionName';
 import { CompositionStage, type CompositionStageName } from '../components/CompositionStage';
 import { WallButton } from '../components/WallButton';
 import { ToastSlot } from '../components/Toast';
+import { BufferPost } from '../components/BufferPost';
 import { usePhoneWidth } from '../usePhoneWidth';
 import type { PhotoLite } from '../data';
 
@@ -148,6 +149,7 @@ export function ZineEditor() {
   const [over, setOver] = useState<string | null>(null); // the slot a dragged photo is over, as "entry:slot"
   const [off, setOff] = useState(0); // the first carousel slide shown on the wall
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
+  const [buffer, setBuffer] = useState(false);
   const wall = useRef<HTMLDivElement>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   useEffect(() => { if (loaded.data) setZ(loaded.data); }, [loaded.data]);
@@ -493,9 +495,10 @@ export function ZineEditor() {
   const donePanel = (
     <section aria-label="Done" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <h2 style={{ font: `400 24px/1 ${serif}`, margin: 0 }}>Done · Read-only</h2>
-      <p style={{ color: 'var(--muted)', fontSize: 13.5, lineHeight: 1.6, margin: 0 }}>{emptySlots ? `${emptySlots} empty ${emptySlots > 1 ? 'slots' : 'slot'} will print blank. ` : ''}{carousel ? 'Download the slides to post them.' : notebook ? 'Download the originals to print them.' : 'Download the PDF and print it on one sheet.'}<br /><br />Choose Progress or Review above to make changes.</p>
+      <p style={{ color: 'var(--muted)', fontSize: 13.5, lineHeight: 1.6, margin: 0 }}>{emptySlots ? `${emptySlots} empty ${emptySlots > 1 ? 'slots' : 'slot'} will print blank. ` : ''}{carousel ? 'Download the slides, or send them to Buffer to post on Instagram.' : notebook ? 'Download the originals to print them.' : 'Download the PDF and print it on one sheet.'}<br /><br />Choose Progress or Review above to make changes.</p>
       {notebook ? <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={!placed.size || DEMO} title={DEMO ? 'Downloads are made by a Frames server, so the demo cannot make one.' : undefined} onClick={() => void downloadOriginals(z.pages.flatMap((p) => p.photos.slice(0, 1)).filter((x): x is number => x != null))}>Download originals</button> :
       <a className="btn primary" style={{ alignSelf: 'flex-start' }} href={z.pages.length && !DEMO ? `/api/zines/${z.id}/${carousel ? 'zip' : 'pdf'}` : undefined} aria-disabled={!z.pages.length || DEMO} title={DEMO ? 'Downloads are made by a Frames server, so the demo cannot make one.' : undefined} download>{carousel ? 'Download slides' : 'Download PDF'}</a>}
+      {carousel && <button type="button" className="btn outline" style={{ alignSelf: 'flex-start' }} disabled={!z.pages.length || DEMO} title={DEMO ? 'Buffer posts are sent by a Frames server, so the demo cannot send one.' : undefined} onClick={() => setBuffer(true)}>Post to Buffer…</button>}
       <span style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>{settingsNote}</span>
     </section>
   );
@@ -577,6 +580,7 @@ export function ZineEditor() {
       {picking && <PhotoPicker candidates={z.candidates} onPick={choose} onClose={() => setPicking(null)}
         subtitle={`For ${word} ${pageNos(picking.entry)[0] ?? ''} · photos already on a ${word} are marked`}
         marks={new Map(z.candidates.flatMap((cid): [number, string][] => { const here = z.pages[picking.entry]?.photos[picking.slot] === cid; const at = placed.get(cid); return here ? [[cid, 'This one']] : at ? [[cid, `${carousel ? 'S' : 'P'} ${at.join(', ')}`]] : []; }))} />}
+      {buffer && <BufferPost zineId={z.id} slides={printed.length} onClose={() => setBuffer(false)} onDone={(t) => { setBuffer(false); flash(t); }} />}
       {adding && <PhotoPicker title="Add candidates" multiple onPick={(pid) => addCandidates([pid])} chosen={z.candidates} onClose={() => setAdding(false)} />}
     </div>
   );
