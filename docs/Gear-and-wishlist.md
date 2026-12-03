@@ -12,7 +12,7 @@ Under **What I own**, **Found in your photos** keeps its discovered-gear tags an
 
 Owned gear’s System view uses a system sidebar and a detail panel. Drag an item onto another system, or use its labelled system selector to move it with a keyboard or phone. Select a gear name or Edit to change its details. New system creates a saved empty system without placeholder equipment. Rename system persists the actual system name, including equipment imported from photo details with no system (shown as Unassigned). Moving the last item out leaves its source system available. Discovered gear stays above owned gear; blacklisted gear stays below. Other arrangements and the wishlist remain available.
 
-In the System arrangement, the ↑ and ↓ buttons beside each system's name set the order systems appear in. The order is saved, a renamed system keeps its place, and the phone Gear page and the portfolio's Gear page (when it is arranged by system) use the same order. Systems with no saved place come after the ordered ones, and unassigned gear comes last.
+In the System arrangement, the ↑ and ↓ buttons beside each system's name set the order systems appear in. Phones have the same buttons on the Gear page's Owned view. The order is saved, a renamed system keeps its place, and the phone Gear page and the portfolio's Gear page (when it is arranged by system) use the same order. Systems with no saved place come after the ordered ones, and unassigned gear comes last.
 
 ## Wishlist
 

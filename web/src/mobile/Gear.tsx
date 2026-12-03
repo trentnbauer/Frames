@@ -45,6 +45,9 @@ export function MobileGear() {
   for (const s of d?.prefs.systems ?? []) if (s) bySystem.set(s, []);
   for (const o of [...own].sort((a, b) => a.id - b.id)) bySystem.set(o.system || 'Unassigned', [...(bySystem.get(o.system || 'Unassigned') ?? []), o]);
   for (const [k, v] of bySystem) { if (!v.length && k !== 'Unassigned') continue; bySystem.set(k, [...v].sort((a, b) => Number(b.type === 'camera') - Number(a.type === 'camera'))); }
+  // Systems in the order shown; "Unassigned" is gear with no system and always stays last. The portfolio follows this order too.
+  const named = [...bySystem.keys()].filter((k) => k !== 'Unassigned');
+  const moveSystem = (name: string, by: number) => run(async () => { const names = [...named]; const i = names.indexOf(name), j = i + by; if (i < 0 || j < 0 || j >= names.length) return; [names[i], names[j]] = [names[j], names[i]]; await api('/gear/systems/order', { method: 'PUT', body: { names } }); });
   const total = want.reduce((n, w) => n + (w.price ?? 0), 0);
   const move = (id: number, by: number) => run(async () => { const ids = want.map((w) => w.id); const i = ids.indexOf(id), j = i + by; if (j < 0 || j >= ids.length) return; ids.splice(i, 1); ids.splice(j, 0, id); await api('/gear/order', { method: 'PUT', body: { ids } }); });
   const save = () => { if (!draft || !draft.name.trim()) return; const price = draft.price.trim() === '' ? null : Number(draft.price); if (price !== null && !Number.isFinite(price)) { setErr('The price must be a number.'); return; } const body = { name: draft.name.trim(), price, link: draft.link.trim(), why: draft.why.trim() }; void run(async () => { await api(draft.id === 'new' ? '/gear/items' : `/gear/items/${draft.id}`, { method: draft.id === 'new' ? 'POST' : 'PATCH', body: draft.id === 'new' ? { ...body, kind: 'want' } : body }); setDraft(null); }); };
@@ -83,7 +86,12 @@ export function MobileGear() {
         )}
         {[...bySystem].map(([name, items]) => (
           <div key={name} style={{ display: 'flex', flexDirection: 'column' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', paddingBottom: 8 }}><span style={{ font: '400 26px/1 var(--serif)' }}>{name}</span><span style={count}>{items.length} {items.length === 1 ? 'item' : 'items'}</span></div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingBottom: 8 }}><span style={{ flex: 1, minWidth: 0, font: '400 26px/1 var(--serif)', overflowWrap: 'anywhere' }}>{name}</span><span style={count}>{items.length} {items.length === 1 ? 'item' : 'items'}</span>
+              {named.length > 1 && named.includes(name) && <>
+                <button disabled={busy || named[0] === name} onClick={() => moveSystem(name, -1)} aria-label={`Move ${name} up`} style={{ width: 40, height: 40, borderRadius: '50%', boxShadow: 'inset 0 0 0 1px var(--hair)', fontSize: 13, opacity: named[0] === name ? 0.4 : 1 }}>↑</button>
+                <button disabled={busy || named[named.length - 1] === name} onClick={() => moveSystem(name, 1)} aria-label={`Move ${name} down`} style={{ width: 40, height: 40, borderRadius: '50%', boxShadow: 'inset 0 0 0 1px var(--hair)', fontSize: 13, opacity: named[named.length - 1] === name ? 0.4 : 1 }}>↓</button>
+              </>}
+            </div>
             {items.map((i) => <div key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 54, borderTop: '1px solid var(--hair)' }}><GearIcon type={i.type} /><span style={{ flex: 1, fontSize: 15, overflowWrap: 'anywhere' }}>{i.name}</span><span style={{ fontSize: 13.5, color: 'var(--muted)' }}>{i.year ?? ''}</span></div>)}
           </div>
         ))}
