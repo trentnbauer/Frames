@@ -46,3 +46,11 @@ This wiki is the full documentation. The [README](https://github.com/trentnbauer
 - [Development](Development).
 
 Import history is available from Library and upload completion. Home keeps its review, photo, composition and wishlist content without an imports shortcut.
+
+## Interface preview
+
+These screenshots use an illustrative library. The [Screenshots](Screenshots) page includes more views in light and dark themes.
+
+![Frames library in dark theme](https://raw.githubusercontent.com/trentnbauer/Frames/main/docs/screenshots/library-dark.png)
+
+![Frames composition editor in light theme](https://raw.githubusercontent.com/trentnbauer/Frames/main/docs/screenshots/composition-editor-light.png)
