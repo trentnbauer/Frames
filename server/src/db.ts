@@ -495,6 +495,8 @@ export const MIGRATIONS: ((db: DB) => void)[] = [
   },
   // Zines and carousels share a composition's Progress → Review → Done stages; Done is read-only.
   (db) => { addColumn(db, 'zines', 'stage', "TEXT NOT NULL DEFAULT 'progress'"); },
+  // A calendar's start month and first day of the week (and any later kind's own settings), as JSON.
+  (db) => { addColumn(db, 'zines', 'options', "TEXT NOT NULL DEFAULT '{}'"); },
 ];
 
 /** The id of the hidden shoot that holds photographs that belong to no photoshoot, made the first time it is needed. */
