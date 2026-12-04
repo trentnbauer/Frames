@@ -21,6 +21,7 @@
 - [Zines](Zines)
 - [Instagram carousels](Instagram-carousels)
 - [Notebooks](Notebooks)
+- [Calendars and cards](Calendars-and-cards)
 - [Places, camera details and search](Places-and-camera)
 - [Share links](Share-links)
 - [Notifications, community and gear](Notifications-community-and-gear)
