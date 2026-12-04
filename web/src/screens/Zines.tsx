@@ -39,7 +39,6 @@ const SHAPES: [PageSize, string][] = [['4:5', '1080 × 1350'], ['3:4', '1080 × 
 const COLOURS: [string, string][] = [['ffffff', 'White'], ['000000', 'Black'], ['efede8', 'Paper']];
 const MAX_SLIDES = 20;
 const MAX_PAGES = 100; // the server's limit on laid-out pages
-const VISIBLE_SLIDES = 3; // a carousel shows one row of slides on the wall; the arrows step one slide at a time
 const DEFAULT_TEXT: PageText = { on: false, body: '', pos: 'bottom', font: 'serif' };
 const serif = "'Instrument Serif',Georgia,serif", mono = "'IBM Plex Mono',monospace";
 const eyebrow: CSSProperties = { font: `500 11px ${mono}`, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--faint)' };
@@ -147,10 +146,11 @@ export function ZineEditor() {
   const [ars, setArs] = useState<Record<number, number>>({}); // each placed photograph's width over height, from its thumbnail
   const [names, setNames] = useState<Record<number, string>>({}); // file names of the chosen page's photographs, as the panel shows them
   const [over, setOver] = useState<string | null>(null); // the slot a dragged photo is over, as "entry:slot"
-  const [off, setOff] = useState(0); // the first carousel slide shown on the wall
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null);
   const [buffer, setBuffer] = useState(false);
   const wall = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLDivElement>(null); // the carousel's row of slides, scrolled by dragging or swiping
+  const grab = useRef<{ x: number; left: number; moved: boolean } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   useEffect(() => { if (loaded.data) setZ(loaded.data); }, [loaded.data]);
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
@@ -214,7 +214,7 @@ export function ZineEditor() {
     setPages(prev.filter((_, i) => i !== entry)); setSel(null);
     flash(`${title} removed`, () => { setPages(prev); setSel(entry); setToast(null); });
   };
-  const addSlide = () => { setPages([...z.pages, { layout: 'one', photos: [null] }]); setSel(z.pages.length); if (carousel) setOff(Math.max(0, printed.length + 1 - (phone ? 1 : VISIBLE_SLIDES))); };
+  const addSlide = () => { setPages([...z.pages, { layout: 'one', photos: [null] }]); setSel(z.pages.length); if (carousel) requestAnimationFrame(() => row.current?.scrollTo({ left: row.current.scrollWidth, behavior: 'smooth' })); };
   const fill = () => {
     const r = fillInOrder(z.pages, z.candidates, z.kind);
     if (!r.placed) { flash('Every candidate is already placed.'); return; }
@@ -336,22 +336,22 @@ export function ZineEditor() {
       {printed.map((p, i) => cell(p, i, {}, p.layout === 'note' ? 'left' : 'right'))}
     </div>
   );
-  // Carousel: one row of slides, stepped one slide at a time.
-  // A phone shows one slide at a time: three would each be a thumbnail too small to work on.
-  const visible = phone ? 1 : VISIBLE_SLIDES;
-  const maxOff = Math.max(0, printed.length - visible), first = Math.min(off, maxOff);
-  const arrow = (dir: -1 | 1) => {
-    const can = dir < 0 ? first > 0 : first < maxOff;
-    return <button type="button" aria-label={dir < 0 ? 'Previous slide' : 'Next slide'} disabled={!can} onClick={(e) => { e.stopPropagation(); setOff(Math.max(0, Math.min(maxOff, first + dir))); }}
-      style={{ flex: 'none', width: 44, height: 44, borderRadius: '50%', display: 'grid', placeItems: 'center', background: 'var(--wall-control-bg)', color: 'var(--text)', boxShadow: 'inset 0 0 0 1px var(--hair)', fontSize: 18, opacity: can ? 1 : 0.35 }}>{dir < 0 ? '←' : '→'}</button>;
-  };
+  // Carousel: every slide in one row. Touch swipes it natively; a mouse drags it, except on a photo, where dragging swaps photos.
+  // A wide screen shows about three slides, a phone about one: smaller would be thumbnails too small to work on.
   const carouselRow = (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
-      {arrow(-1)}
-      <div style={{ flex: 1, minWidth: 0, display: 'grid', gridTemplateColumns: `repeat(${visible},minmax(0,1fr))`, gap: '36px 20px' }}>
-        {printed.slice(first, first + visible).map((p, k) => cell(p, first + k, {}, 'left'))}
-      </div>
-      {arrow(1)}
+    <div ref={row}
+      onPointerDown={(e) => { if (e.pointerType === 'mouse' && e.button === 0 && !(e.target as HTMLElement).closest('[draggable="true"]')) grab.current = { x: e.clientX, left: e.currentTarget.scrollLeft, moved: false }; }}
+      onPointerMove={(e) => {
+        const g = grab.current; if (!g) return;
+        if (!g.moved && Math.abs(e.clientX - g.x) > 5) { g.moved = true; e.currentTarget.setPointerCapture(e.pointerId); }
+        if (g.moved) e.currentTarget.scrollLeft = g.left - (e.clientX - g.x);
+      }}
+      onPointerUp={() => { if (!grab.current?.moved) grab.current = null; }}
+      onPointerCancel={() => { grab.current = null; }}
+      // A drag is not a click: it neither chooses a slide nor clears the choice.
+      onClickCapture={(e) => { if (grab.current?.moved) { e.stopPropagation(); e.preventDefault(); } grab.current = null; }}
+      style={{ display: 'flex', gap: 20, overflowX: 'auto', overscrollBehaviorX: 'contain', padding: '4px 4px 12px', cursor: 'grab', userSelect: 'none' }}>
+      {printed.map((p, i) => cell(p, i, { flex: `0 0 ${phone ? 82 : 30}%` }, 'left'))}
     </div>
   );
 
@@ -504,7 +504,7 @@ export function ZineEditor() {
   );
 
   const meta = carousel ? `${printed.length} slides · ${z.pageSize} · Instagram carousel` : `${printed.length} pages · ${sizeLabel(z.pageSize)} · ${What}`;
-  const count = notebook ? `${z.pages.length} photo${z.pages.length === 1 ? '' : 's'} · ${printed.length} pages` : zine ? `${printed.length} pages${isSheet(z.pageSize) ? ` · folds from one ${sizeLabel(z.pageSize)}` : ''}` : `${printed.length ? `${visible > 1 ? `${first + 1}–${Math.min(first + visible, printed.length)}` : first + 1} · ` : ''}${printed.length} of ${MAX_SLIDES} slides · ${z.pageSize}`;
+  const count = notebook ? `${z.pages.length} photo${z.pages.length === 1 ? '' : 's'} · ${printed.length} pages` : zine ? `${printed.length} pages${isSheet(z.pageSize) ? ` · folds from one ${sizeLabel(z.pageSize)}` : ''}` : `${printed.length} of ${MAX_SLIDES} slides · ${z.pageSize}`;
 
   return (
     <div className="page-shell">
@@ -538,7 +538,7 @@ export function ZineEditor() {
           {!z.pages.length ? <p className="muted" style={{ textAlign: 'center' }}>No {word}s yet. Add one, or use Fill in order.</p> : carousel ? carouselRow : notebook ? notebookGrid : zineGrid}
           {/* On a phone the hint wraps, so it sits below the pages instead of over them. */}
           <div style={phone ? { marginTop: 'auto', paddingTop: 28, display: 'flex', alignItems: 'flex-end', gap: 12 } : { position: 'absolute', left: 14, right: 16, bottom: 14, display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span style={{ flex: 1, fontSize: 12, color: 'var(--text2)' }}>{readOnly ? 'Done · read-only' : `Click a ${word} to edit it · drag a photo onto another to swap`}</span>
+            <span style={{ flex: 1, fontSize: 12, color: 'var(--text2)' }}>{readOnly ? 'Done · read-only' : `Click a ${word} to edit it · drag a photo onto another to swap${carousel ? ' · drag the row to scroll' : ''}`}</span>
             <span className="mono" style={{ fontSize: 11.5, color: 'var(--text2)' }}>{count}</span>
           </div>
         </div>

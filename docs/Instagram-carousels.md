@@ -4,7 +4,7 @@ Carousels are listed on the **Compositions** page: choose **Carousels** in the b
 
 A carousel opens in the same editor as a composition and a zine: the name and bin on the left, **Progress · Review · Done** on the right, the slides on the wall, the panel beside it and the candidates below. Photos past the 20th slide stay candidates, and the candidates say how many didn't fit.
 
-- **Slides.** The wall shows three slides at a time (one on a phone); the ← → arrows step one slide. Black slides have an outline so they show on the dark wall. Click a slide to choose it, then set its layout:
+- **Slides.** The wall shows every slide in one row, about three in view (one on a phone): drag the row with the mouse, or swipe or scroll it, to move along. Dragging on a photo swaps it with another instead. Black slides have an outline so they show on the dark wall. Click a slide to choose it, then set its layout:
   - **One photo**: fitted inside the border.
   - **Two photos**: one above the other or side by side, whichever shows more of them (two landscapes stack, two portraits sit side by side), with the border between them as well.
   - **Three photos**: two portraits side by side and one landscape, portraits or landscape on top.
