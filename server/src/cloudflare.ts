@@ -3,7 +3,7 @@
  * find the zone for a hostname, create a tunnel, give it its routes, point DNS at it, and fetch the token cloudflared runs with.
  * To also put Cloudflare Access (a login at Cloudflare's edge) in front of the app it manages Access applications and policies.
  * The API token needs: Account / Cloudflare Tunnel: Edit, Zone / DNS: Edit (plus Zone: Read), and for Access
- * Account / Access: Apps and Policies: Edit.
+ * Account / Access: Apps and Policies: Edit. To block CrowdSec's bans at the edge: Account / Account Filter Lists: Edit and Zone / Zone WAF: Edit.
  */
 
 export class CloudflareError extends Error {
@@ -102,6 +102,32 @@ export function cloudflare(token: string, accountId: string, base = process.env.
       const mine = existing.find((p) => p.name === b.name) ?? (b.replaces ? existing.find((p) => p.name === b.replaces) : undefined);
       if (mine) await call('PUT', `${acct}/access/apps/${appId}/policies/${mine.id}`, body);
       else await call('POST', `${acct}/access/apps/${appId}/policies`, body);
+    },
+    // ---------- an IP list and a firewall rule that blocks it (CrowdSec's bans at the edge) ----------
+    async ipLists(): Promise<{ id: string; name: string }[]> {
+      return (await call<{ id: string; name: string }[]>('GET', `${acct}/rules/lists`)).map((l) => ({ id: l.id, name: l.name }));
+    },
+    async createIpList(name: string, description: string): Promise<string> {
+      return (await call<{ id: string }>('POST', `${acct}/rules/lists`, { name, kind: 'ip', description })).id;
+    },
+    /** Replaces every item of the list. Cloudflare does it in the background; the operation's id says how it went. */
+    async replaceIpList(listId: string, ips: string[], comment: string): Promise<string> {
+      return (await call<{ operation_id: string }>('PUT', `${acct}/rules/lists/${listId}/items`, ips.map((ip) => ({ ip, comment })))).operation_id;
+    },
+    async listOperation(id: string): Promise<{ status: string; error?: string }> {
+      const r = await call<{ status: string; error?: string }>('GET', `${acct}/rules/lists/bulk_operations/${id}`);
+      return { status: r.status, error: r.error };
+    },
+    /** The zone's custom firewall rules, or null when it has none yet. */
+    async firewallRules(zoneId: string): Promise<{ id: string; rules: { id: string; description?: string }[] } | null> {
+      try { const r = await call<{ id: string; rules?: { id: string; description?: string }[] }>('GET', `/zones/${zoneId}/rulesets/phases/http_request_firewall_custom/entrypoint`); return { id: r.id, rules: r.rules ?? [] }; }
+      catch (e) { if (e instanceof CloudflareError && e.status === 404) return null; throw e; }
+    },
+    /** Adds one rule, keeping the zone's others: appended to its rules, or as the first rule of a zone that has none. */
+    async addFirewallRule(zoneId: string, rulesetId: string | null, rule: { description: string; expression: string; action: 'block' }): Promise<void> {
+      const body = { ...rule, enabled: true };
+      if (rulesetId) await call('POST', `/zones/${zoneId}/rulesets/${rulesetId}/rules`, body);
+      else await call('PUT', `/zones/${zoneId}/rulesets/phases/http_request_firewall_custom/entrypoint`, { rules: [body] });
     },
     async removeDns(zoneId: string, recordId: string): Promise<void> {
       try { await call('DELETE', `/zones/${zoneId}/dns_records/${recordId}`); } catch (e) { if (!(e instanceof CloudflareError && e.status === 404)) throw e; }

@@ -36,7 +36,7 @@ This wiki is the full documentation. The [README](https://github.com/trentnbauer
 - [Signing in](Sign-in): primary sign-in, two-factor policies, sessions and emergency recovery.
 - [People and libraries](People-and-libraries): several people on one server, roles, guests, your profile.
 - [Security](Security): sign-in, what is public, the Turnstile bot check.
-- [CrowdSec](CrowdSec): block addresses CrowdSec has banned, manage the bans, and ban repeated failed sign-ins.
+- [CrowdSec](CrowdSec): block addresses CrowdSec has banned (also at Cloudflare), captcha and AppSec checks, an access log for CrowdSec, ban misbehaving addresses, and manage the bans.
 - [Cloudflare tunnel](Cloudflare-tunnel): reach Frames from outside your network.
 - [Backup and restore](Backup-and-restore) and [off-server copies](Off-server-backups).
 

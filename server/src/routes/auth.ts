@@ -170,6 +170,15 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
     };
   });
 
+  // The answer to the Turnstile page CrowdSec's captcha decisions show (app.ts): a passed check earns the signed cookie that says so, and
+  // the visitor goes back to where they were going. Like the share links' check, a Cloudflare that cannot be reached lets them through.
+  app.get('/api/public/auth/human', async (req, rep) => {
+    const q = (req.query ?? {}) as Row;
+    const v = await verifyToken(db, q['cf-turnstile-response'], req.ip, cfg.turnstileUrl);
+    if (v !== 'bad') rep.header('Set-Cookie', humanCookie(db, req.protocol === 'https' || String(req.headers['x-forwarded-proto'] ?? '') === 'https'));
+    return rep.header('Cache-Control', 'no-store').redirect(safeReturn(q.to), 303);
+  });
+
   // Anyone can ask for a code, so its links never come from the Host header they sent: the public address, a listed host, or none.
   const mailBase = (req: any) => loadAuth(db).publicUrl || ((cfg.allowedHosts ?? []).includes(req.host) ? auth.baseUrl(req) : '');
   // Sends a code. The answer is the same whether or not the address may sign in, so this cannot be used to find out who has an account.

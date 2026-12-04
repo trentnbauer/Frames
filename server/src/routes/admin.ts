@@ -11,7 +11,8 @@ import { AI_TYPES, aiType, applySource, BadSetting, isReady, loadSources, newSou
 import { getSecret, ping } from '../ai.js';
 import { pipeline } from 'node:stream/promises';
 import { delayLeft, hasSecret, loadTurnstile, saveTurnstile } from '../turnstile.js';
-import { addBan, covers, disabledByEnv as csDisabledByEnv, hasKey as hasCsKey, listDecisions, loadCrowdsec, plainIp, removeBan, saveCrowdsec, setKeys as setCsKeys, target as csTarget, test as csTest } from '../crowdsec.js';
+import { addBan, covers, disabledByEnv as csDisabledByEnv, hasKey as hasCsKey, listDecisions, loadCrowdsec, plainIp, removeBan, saveCrowdsec, setKeys as setCsKeys, streamStatus, target as csTarget, test as csTest } from '../crowdsec.js';
+import { edgePossible, loadEdge, syncEdge } from '../crowdsecEdge.js';
 import { footer, sendMail, smtpHealthy } from '../email.js';
 import { envBool } from '../env.js';
 import { tarOf } from '../backup.js';
@@ -274,23 +275,32 @@ export function registerAdmin(app: FastifyInstance, x: Ctx) {
   });
 
   // CrowdSec: block the addresses it has banned, and manage those bans here. The bouncer key and machine password are write-only.
-  const crowdsec = (req: any) => { const c = loadCrowdsec(sys); return { ...c, hasKey: hasCsKey(sys), hasMachinePassword: !!getSecret(sys, 'crowdsecMachine'), disabledByEnv: csDisabledByEnv(), yourIp: plainIp(req.ip) }; };
+  const crowdsec = (req: any) => {
+    const c = loadCrowdsec(sys), e = loadEdge(sys);
+    return { ...c, hasKey: hasCsKey(sys), hasMachinePassword: !!getSecret(sys, 'crowdsecMachine'), disabledByEnv: csDisabledByEnv(), yourIp: plainIp(req.ip), stream: streamStatus(sys),
+      edgeStatus: { possible: edgePossible(sys), count: e.count, dropped: e.dropped, at: e.at, error: e.error, pending: !!e.operation } };
+  };
   const noTrailingSlash = (u: string) => { let e = u.length; while (e && u[e - 1] === '/') e--; return u.slice(0, e); }; // linear: a regex here is slow on many slashes
   app.get('/api/admin/crowdsec', async (req) => crowdsec(req));
   app.put('/api/admin/crowdsec', async (req, rep) => {
     const b = (req.body ?? {}) as Row;
-    for (const k of ['lapiUrl', 'machineId', 'key', 'machinePassword']) if (b[k] !== undefined && typeof b[k] !== 'string') return rep.code(400).send({ error: 'Those settings must be text.' });
+    for (const k of ['lapiUrl', 'machineId', 'key', 'machinePassword', 'appsecUrl']) if (b[k] !== undefined && typeof b[k] !== 'string') return rep.code(400).send({ error: 'Those settings must be text.' });
     const cur = loadCrowdsec(sys);
     const next = {
       enabled: typeof b.enabled === 'boolean' ? b.enabled : cur.enabled, report: typeof b.report === 'boolean' ? b.report : cur.report,
       lapiUrl: typeof b.lapiUrl === 'string' ? noTrailingSlash(b.lapiUrl.trim()) : cur.lapiUrl, machineId: typeof b.machineId === 'string' ? b.machineId.trim().slice(0, 200) : cur.machineId,
       failure: b.failure === 'pass' || b.failure === 'ban' ? b.failure : cur.failure,
+      edge: typeof b.edge === 'boolean' ? b.edge : cur.edge, accessLog: typeof b.accessLog === 'boolean' ? b.accessLog : cur.accessLog,
+      appsecUrl: typeof b.appsecUrl === 'string' ? b.appsecUrl.trim() : cur.appsecUrl,
     } as const;
     if (b.failure !== undefined && b.failure !== next.failure) return rep.code(400).send({ error: 'Choose pass or ban.' });
     if (next.lapiUrl && (next.lapiUrl.length > 500 || !/^https?:\/\/[^\s/?#]+$/i.test(next.lapiUrl))) return rep.code(400).send({ error: 'The Local API address is a full address with no path, like http://crowdsec:8080.' });
+    if (next.appsecUrl && (next.appsecUrl.length > 500 || !/^https?:\/\/[^\s/?#]+(\/[^\s?#]*)?$/i.test(next.appsecUrl))) return rep.code(400).send({ error: 'The AppSec address is a full address, like http://crowdsec:7422.' });
+    if (b.edge === true && !edgePossible(sys)) return rep.code(400).send({ error: 'Set up the Cloudflare tunnel with an account ID and API token first (Settings, Cloudflare tunnel).' });
     if (next.enabled && (!next.lapiUrl || !(hasCsKey(sys) || (typeof b.key === 'string' && b.key.trim())))) return rep.code(400).send({ error: 'Enter the Local API address and the bouncer key first.' });
     saveCrowdsec(sys, next);
     setCsKeys(sys, b.key as string | undefined, b.machinePassword as string | undefined);
+    if (b.edge !== undefined) void syncEdge(sys, x.cfg.cloudflareApi).catch(() => undefined); // at once, not at the next tick
     return crowdsec(req);
   });
   app.post('/api/admin/crowdsec/test', async () => csTest(sys));

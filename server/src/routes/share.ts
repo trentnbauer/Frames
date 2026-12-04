@@ -16,7 +16,7 @@ import { queueMail } from '../mailEvents.js';
 import { serveDerivative } from '../imageServe.js';
 import { humanCookie, verifyToken } from '../turnstile.js';
 import { FRAME_COLOURS, parseLayout } from '../layout.js';
-import { failedSignIn } from '../crowdsec.js';
+import { failedSignIn, report } from '../crowdsec.js';
 
 /**
  * Share links: a public address (/s/<token>) for one collection or one photoshoot, so someone without a login
@@ -296,9 +296,10 @@ export function registerShare(app: FastifyInstance, x: Ctx) {
   // ---------- public side (no login) ----------
   type Resolved = { share: Row; name: string; description: string; photoIds: number[]; chosenIds?: number[]; target?: unknown; layout?: unknown };
   const resolve = (token: string, req: any, rep: any): Resolved | null => {
-    if (!new RegExp(`^${TOKEN}$`).test(token)) { if (!limited(req, rep, 'lookup')) rep.code(404).send({ error: 'This link does not exist' }); return null; }
+    // A link that does not exist is a guess (the real ones are 128 random bits): enough of them from one address and CrowdSec is told.
+    if (!new RegExp(`^${TOKEN}$`).test(token)) { report(x.sys, req.ip, 'share-guess'); if (!limited(req, rep, 'lookup')) rep.code(404).send({ error: 'This link does not exist' }); return null; }
     const share = one('SELECT * FROM shares WHERE token = ?', token);
-    if (!share) { if (!limited(req, rep, 'lookup')) rep.code(404).send({ error: 'This link does not exist' }); return null; }
+    if (!share) { report(x.sys, req.ip, 'share-guess'); if (!limited(req, rep, 'lookup')) rep.code(404).send({ error: 'This link does not exist' }); return null; }
     if (statusOf(share) !== 'active') { rep.code(410).send({ error: share.revoked ? 'This link has been turned off' : 'This link has expired' }); return null; }
     if (!pinPassed(share, req)) { rep.code(401).send({ error: 'This link is locked with a PIN.', pinRequired: true, lockedFor: lockOf(share, cookieOf(req, 'frames_dev') ?? '') }); return null; }
     if (share.kind === 'collection') {

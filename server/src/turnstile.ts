@@ -45,6 +45,12 @@ export function active(sys: DB, where: 'signin' | 'shares'): { siteKey: string }
   return c.enabled && c.siteKey && hasSecret(sys) && c[where] ? { siteKey: c.siteKey } : null;
 }
 export const anyActive = (sys: DB) => !!(active(sys, 'signin') || active(sys, 'shares'));
+/** The check as CrowdSec's captcha decisions use it: on and set up, whichever pages it guards (with the same start-up wait and off switch). */
+export function ready(sys: DB): { siteKey: string } | null {
+  if (envBool('TURNSTILE_DISABLE', false) || delayLeft() > 0) return null;
+  const c = loadTurnstile(sys);
+  return c.enabled && c.siteKey && hasSecret(sys) ? { siteKey: c.siteKey } : null;
+}
 
 /** Asks Cloudflare whether a token is good. 'down' covers a Cloudflare that cannot be reached and a secret key it does not accept. */
 export async function verifyToken(sys: DB, token: unknown, ip: string, url = VERIFY_URL): Promise<'ok' | 'bad' | 'down'> {

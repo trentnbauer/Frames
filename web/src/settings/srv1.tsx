@@ -39,7 +39,27 @@ const SESSION: [string, number][] = [['1 day', 1], ['1 week', 7], ['30 days', 30
 const EXPIRY: [string, number][] = [['1 week', 7], ['3 weeks', 21], ['3 months', 90], ['Never', 0]];
 
 /* ------------------------------------------------------------ CrowdSec */
-type Cs = { enabled: boolean; lapiUrl: string; machineId: string; failure: 'pass' | 'ban'; report: boolean; hasKey: boolean; hasMachinePassword: boolean; disabledByEnv: boolean; yourIp: string };
+type Cs = {
+  enabled: boolean; lapiUrl: string; machineId: string; failure: 'pass' | 'ban'; report: boolean; hasKey: boolean; hasMachinePassword: boolean; disabledByEnv: boolean; yourIp: string;
+  edge: boolean; appsecUrl: string; accessLog: boolean;
+  stream: { loaded: boolean; lastOk: string | null; error: string | null; bans: number; captchas: number; community: number };
+  edgeStatus: { possible: boolean; count: number; dropped: number; at: string | null; error: string | null; pending: boolean };
+};
+/** How the reading of the bans is going, in a line. */
+const streamLine = (cs: Cs | null) => {
+  const s = cs?.stream;
+  if (!cs?.enabled || !s) return '';
+  if (s.error && !s.loaded) return ` CrowdSec cannot be read: ${s.error}`;
+  const n = (k: number, w: string) => `${k.toLocaleString()} ${w}${k === 1 ? '' : 's'}`;
+  return ` In force now: ${n(s.bans, 'ban')}${s.community ? ` (${s.community.toLocaleString()} from community blocklists)` : ''}${s.captchas ? `, ${n(s.captchas, 'captcha')}` : ''}.${s.error ? ` The last read failed: ${s.error}` : ''}`;
+};
+const edgeLine = (cs: Cs | null) => {
+  const e = cs?.edgeStatus;
+  if (!e?.possible) return ' Needs the Cloudflare tunnel set up with an account ID and API token (Settings, Cloudflare tunnel).';
+  if (!cs?.edge) return '';
+  if (e.error) return ` Cloudflare: ${e.error}`;
+  return e.at ? ` ${e.count.toLocaleString()} address${e.count === 1 ? '' : 'es'} at Cloudflare${e.pending ? ', updating' : ''}.${e.dropped ? ` ${e.dropped.toLocaleString()} more did not fit in the 10,000 a list holds.` : ''}` : ' Setting up at Cloudflare…';
+};
 type Ban = { id: number; value: string; scope: string; type: string; origin: string; scenario: string; duration: string };
 const BAN_FOR: [string, string][] = [['1 hour', '1h'], ['4 hours', '4h'], ['1 day', '24h'], ['1 week', '168h'], ['30 days', '720h']];
 /** "3h59m12.5s" as CrowdSec writes time left, shortened to the largest unit or two. */
@@ -81,6 +101,7 @@ function BlockedAddresses({ ctx, cs }: { ctx: Ctx; cs: Cs | null }) {
               </tr>)}</tbody>
             </table></div>}
         {!!list.data?.community && <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>{list.data.community.toLocaleString()} more come from CrowdSec community blocklists. They are enforced but not listed here.</div>}
+        <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>A captcha decision asks that visitor to pass the bot check (Cloudflare Turnstile, above) instead of blocking them. Until the bot check is set up, they are let in.</div>
       </div>
     </Modal>
   );
@@ -137,15 +158,18 @@ export function useSignin(ctx: Ctx): Section {
         { id: 'tsShares', t: 'toggle', label: 'On share links', hint: 'A signed-in person is not asked.', dep: 'tsOn', value: !!ts.data?.shares, set: (v: boolean) => void saveTs({ shares: v }, 'Saved') },
       ] },
       { title: 'Blocking · CrowdSec', rows: [
-        { id: 'csOn', t: 'toggle', label: 'Block addresses CrowdSec has banned', hint: cs.data?.disabledByEnv ? 'Switched off by CROWDSEC_DISABLE=true on this server. Remove that setting and restart to use it.' : 'Ask your CrowdSec Security Engine about each visitor and refuse the ones it has banned. Behind a reverse proxy or the tunnel, TRUST_PROXY must be true so Frames sees the visitor’s address.', value: !!cs.data?.enabled, togDisabled: cs.data?.disabledByEnv ? 'Switched off by CROWDSEC_DISABLE=true on this server' : undefined, env: cs.data?.disabledByEnv ? 'CROWDSEC_DISABLE' : undefined, set: (v: boolean) => void saveCs({ enabled: v }, v ? 'CrowdSec blocking is on' : 'CrowdSec blocking is off') },
+        { id: 'csOn', t: 'toggle', label: 'Block addresses CrowdSec has banned', hint: cs.data?.disabledByEnv ? 'Switched off by CROWDSEC_DISABLE=true on this server. Remove that setting and restart to use it.' : 'Read the bans from your CrowdSec Security Engine and refuse those visitors. Behind a reverse proxy or the tunnel, TRUST_PROXY must be true so Frames sees the visitor’s address.', value: !!cs.data?.enabled, togDisabled: cs.data?.disabledByEnv ? 'Switched off by CROWDSEC_DISABLE=true on this server' : undefined, env: cs.data?.disabledByEnv ? 'CROWDSEC_DISABLE' : undefined, set: (v: boolean) => void saveCs({ enabled: v }, v ? 'CrowdSec blocking is on' : 'CrowdSec blocking is off') },
         { id: 'csUrl', t: 'text', label: 'Local API address', hint: 'Where Frames reaches CrowdSec, with no path.', value: cs.data?.lapiUrl ?? '', ph: 'http://crowdsec:8080', set: (v: string) => void saveCs({ lapiUrl: v }, 'Address saved') },
         { id: 'csKey', t: 'text', label: 'Bouncer key', hint: 'From cscli bouncers add frames. Never shown again.', inputType: 'password', value: '', ph: cs.data?.hasKey ? 'Saved. Type to replace' : 'Paste the key', set: (v: string) => { if (v.trim()) void saveCs({ key: v }, 'Bouncer key saved'); } },
-        { id: 'csMachine', t: 'text', label: 'Machine ID', hint: 'Optional, with its password: lets Frames add and remove bans, and report addresses that keep failing to sign in. From cscli machines add frames --auto -f - (it prints the login and password).', value: cs.data?.machineId ?? '', ph: 'frames', set: (v: string) => void saveCs({ machineId: v }, 'Machine ID saved') },
+        { id: 'csMachine', t: 'text', label: 'Machine ID', hint: 'Optional, with its password: lets Frames add and remove bans, and report addresses that misbehave. From cscli machines add frames --auto -f - (it prints the login and password).', value: cs.data?.machineId ?? '', ph: 'frames', set: (v: string) => void saveCs({ machineId: v }, 'Machine ID saved') },
         { id: 'csPass', t: 'text', label: 'Machine password', hint: 'Never shown again.', inputType: 'password', value: '', ph: cs.data?.hasMachinePassword ? 'Saved. Type to replace' : 'Paste the password', set: (v: string) => { if (v.trim()) void saveCs({ machinePassword: v }, 'Machine password saved'); } },
-        { id: 'csReport', t: 'toggle', label: 'Ban addresses that keep failing to sign in', hint: 'Five wrong passwords, codes or share-link PINs within ten minutes ban the address for four hours. Needs the machine. Addresses on your own network are never reported.', dep: 'csOn', value: !!cs.data?.report, set: (v: boolean) => void saveCs({ report: v }, 'Saved') },
+        { id: 'csReport', t: 'toggle', label: 'Ban addresses that misbehave', hint: 'Five wrong passwords, two-factor codes or share-link PINs within ten minutes ban the address for four hours; so do ten share links that do not exist, or a flood of requests. Three requests for things scanners look for (/wp-login.php, /.env) ban it for a day. Needs the machine. Addresses on your own network are never reported.', dep: 'csOn', value: !!cs.data?.report, set: (v: boolean) => void saveCs({ report: v }, 'Saved') },
+        { id: 'csEdge', t: 'toggle', label: 'Also block them at Cloudflare', hint: 'Copies the bans to a Cloudflare IP list with a firewall rule that blocks it, so banned visitors are turned away before they reach the tunnel. The API token also needs Account Filter Lists: Edit and Zone WAF: Edit. Community blocklists are left out; a list holds 10,000.' + edgeLine(cs.data), dep: 'csOn', value: !!cs.data?.edge, togDisabled: cs.data && !cs.data.edgeStatus.possible && !cs.data.edge ? 'Set up the Cloudflare tunnel with an API token first' : undefined, set: (v: boolean) => void saveCs({ edge: v }, v ? 'Blocking at Cloudflare is on' : 'Blocking at Cloudflare is off') },
+        { id: 'csAppsec', t: 'text', label: 'AppSec address', hint: 'Optional: CrowdSec’s web application firewall. Each request (its address, headers and a JSON body, never the sign-in cookie) is checked by it first. Leave empty not to use it. If it does not answer within a second the request goes through.', dep: 'csOn', value: cs.data?.appsecUrl ?? '', ph: 'http://crowdsec:7422', set: (v: string) => void saveCs({ appsecUrl: v }, v.trim() ? 'AppSec address saved' : 'AppSec is off') },
+        { id: 'csLog', t: 'toggle', label: 'Write an access log for CrowdSec', hint: 'One line per request, in the nginx format, to the container’s log. Point CrowdSec at it (Docker source, label type: nginx) and its web scenarios can ban scanners and crawlers. Share-link tokens and sign-in codes are left out.', dep: 'csOn', value: !!cs.data?.accessLog, set: (v: boolean) => void saveCs({ accessLog: v }, v ? 'Access log on' : 'Access log off') },
         { id: 'csFail', t: 'select', label: 'If CrowdSec cannot be reached', hint: 'Blocking everyone is safer but means an outage of CrowdSec is an outage of Frames. Your own network is always let in.', dep: 'csOn', opts: ['Let people in', 'Block everyone'], value: cs.data?.failure === 'ban' ? 'Block everyone' : 'Let people in', set: (v: string) => void saveCs({ failure: v === 'Block everyone' ? 'ban' : 'pass' }, 'Saved') },
         { id: 'csTest', t: 'button', label: 'Test connection', hint: 'Checks the address, the bouncer key and, if set, the machine.', meta: 'Test', act: () => void testCs() },
-        { id: 'csList', t: 'link', label: 'Blocked addresses', hint: 'See who is blocked, block an address or range, and unblock.', meta: 'Open', act: () => ctx.modal(<BlockedAddresses ctx={ctx} cs={cs.data} />) },
+        { id: 'csList', t: 'link', label: 'Blocked addresses', hint: 'See who is blocked, block an address or range, and unblock.' + streamLine(cs.data), meta: 'Open', act: () => ctx.modal(<BlockedAddresses ctx={ctx} cs={cs.data} />) },
       ] },
       { title: 'Access control', rows: [
         { id: 'requireSignin', t: 'toggle', label: 'Require sign-in', hint: 'Off: anyone who can reach Frames can use it. Test a method first.', value: !!a.data?.enabled && !a.data?.disabledByEnv, env: a.data?.disabledByEnv ? 'AUTH_DISABLE' : undefined, togDisabled: a.data?.disabledByEnv ? 'All sign-in is switched off by AUTH_DISABLE on this server' : undefined, set: async (v: boolean) => { await act(ctx, () => api('/auth/config', { method: 'PUT', body: { enabled: v } })); a.reload(); } },
