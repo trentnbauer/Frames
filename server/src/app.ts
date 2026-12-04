@@ -14,15 +14,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import rateLimit from '@fastify/rate-limit';
-import Fastify from 'fastify';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { aiConfig, getSecret } from './ai.js';
 import { serveDerivative } from './imageServe.js';
 import { mfaRequired, factorVerified } from './mfa.js';
 import { registerMfa } from './routes/mfa.js';
 import { createAuth, isAuthPath, sessionUser, sessionIdOf } from './auth.js';
-import { active as turnstileOn, anyActive, isHuman } from './turnstile.js';
-import { banned as crowdsecBanned } from './crowdsec.js';
+import { active as turnstileOn, anyActive, isHuman, ready as turnstileReady } from './turnstile.js';
+import { accessLine, accessLogOn, appsec, crowdsecOn, decisionFor, isProbe, pullDecisions, report as reportCs, STREAM_EVERY_MS } from './crowdsec.js';
+import { syncEdge } from './crowdsecEdge.js';
 import { applyEnvConfig } from './envConfig.js';
 import { createTenants, migrateLegacy, tenantProxy, type Tenant } from './tenants.js';
 import { openSystemDb } from './users.js';
@@ -72,6 +73,13 @@ const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inl
 const ADMIN_ONLY = /^\/api\/(auth|tunnel|admin|cloud\/client)(\/|\?|$)/;
 /** The only signed-in addresses a guest may use: who they are, their list of shared links, and the welcome check the app makes. */
 const GUEST_OK = /^\/api\/(me|guest\/links)$/;
+/** Where the CrowdSec captcha page sends its answer; open to a challenged visitor (see routes/auth.ts). */
+const HUMAN_URL = /^\/api\/public\/auth\/human(?:\?|$)/;
+/** The page a visitor CrowdSec wants a captcha from sees: the Turnstile check, then on to where they were going. No inline script (CSP). */
+const humanPage = (siteKey: string, to: string) => {
+  const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>One moment · Frames</title><style>body{margin:0;background:#0d0d0d;color:#d8d5cf;font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}main{width:360px;max-width:90vw}h1{font:400 36px/1.1 Georgia,serif;color:#efede8;margin:0 0 8px}p{color:#8f8c86;font-size:14px}button{width:100%;height:46px;border-radius:999px;border:0;background:#efede8;color:#0d0d0d;font:500 16px system-ui,sans-serif;cursor:pointer;margin-top:14px}</style></head><body><main><h1>One moment</h1><p>Please confirm you are a person to continue.</p><form method="get" action="/api/public/auth/human"><input type="hidden" name="to" value="${esc(to)}"><div class="cf-turnstile" data-sitekey="${esc(siteKey)}" data-theme="dark"></div><button type="submit">Continue</button></form></main><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script></body></html>`;
+};
 const SHARE_URL = /^\/(?:api\/)?s\/([A-Za-z0-9_-]{16,64})(?:[/?]|$)/;
 
 export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
@@ -87,6 +95,8 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
   let limit: (req: any, rep: any) => Promise<unknown> = async () => undefined;
   app.addHook('onRequest', async (req, rep) => { noteUse(req.url); await limit(req, rep); });
   app.after(() => { limit = app.rateLimit() as typeof limit; });
+  // A visitor refused by that ceiling again and again is flooding: CrowdSec is told (see crowdsec.ts, SIGNALS).
+  app.addHook('onSend', async (req, rep) => { if (rep.statusCode === 429 && req.url !== '/api/health') reportCs(sys, req.ip, 'flood'); });
   // Who the people are lives in the system database. Each person's library is their own database (see tenants.ts), and `db` and
   // `cfg` below answer from the library of whoever is making the request, so a route can only ever reach its own caller's data.
   const sys = openSystemDb(baseCfg.dataDir);
@@ -113,9 +123,22 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
     return null;
   };
 
-  // CrowdSec: a visitor it has banned gets nothing but this answer (the health check stays open for the container's own probe).
+  // CrowdSec: a visitor it has banned gets nothing but this answer (the health check stays open for the container's own probe). One it
+  // wants a captcha from is asked to pass the Turnstile check first, when that is set up (Settings, Bot check); a signed-in person is not.
+  const blocked = (rep: FastifyReply) => rep.code(403).header('Cache-Control', 'no-store').send({ error: 'Your address is blocked on this server.' });
+  const challenge = (req: FastifyRequest, rep: FastifyReply) => {
+    const ts = turnstileReady(sys);
+    if (!ts || HUMAN_URL.test(req.url) || isHuman(sys, req) || sessionUser(sys, req)) return;
+    rep.code(403).header('Cache-Control', 'no-store');
+    if (req.method === 'GET' && String(req.headers.accept ?? '').includes('text/html')) { (req as any).turnstilePage = true; return rep.type('text/html').send(humanPage(ts.siteKey, req.url)); }
+    return rep.send({ error: 'Please confirm you are a person to continue.', challenge: { siteKey: ts.siteKey } });
+  };
   app.addHook('onRequest', async (req, rep) => {
-    if (req.url !== '/api/health' && (await crowdsecBanned(sys, req.ip))) return rep.code(403).header('Cache-Control', 'no-store').send({ error: 'Your address is blocked on this server.' });
+    if (req.url === '/api/health') return;
+    if (isProbe(req.url)) reportCs(sys, req.ip, 'probe');
+    const d = await decisionFor(sys, req.ip);
+    if (d === 'ban') return blocked(rep);
+    if (d === 'captcha') return challenge(req, rep);
   });
 
   // ---------- security ----------
@@ -192,11 +215,26 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
     };
     if (typeof b !== 'object' || Array.isArray(b) || bad(b)) return rep.code(400).send({ error: 'The request must be a JSON object.' });
   });
+  // CrowdSec's AppSec component (its web application firewall) judges each request once its body is read. Static files are left out.
+  app.addHook('preValidation', async (req, rep) => {
+    if (req.url === '/api/health' || req.url.startsWith('/assets/') || !crowdsecOn(sys)?.appsecUrl) return;
+    const v = await appsec(sys, { ip: req.ip, method: req.method, url: req.url, host: req.hostname, headers: req.headers, body: req.body });
+    if (v === 'ban') return blocked(rep);
+    if (v === 'captcha') return challenge(req, rep);
+  });
+  // The access log, for CrowdSec's agent: written to standard output (the container's log), not to the app's own log file.
+  app.addHook('onResponse', async (req, rep) => {
+    if (req.url === '/api/health' || !accessLogOn(sys)) return;
+    try {
+      process.stdout.write(accessLine({ ip: req.ip, method: req.method, url: req.url, status: rep.statusCode, bytes: Number(rep.getHeader('content-length')) || 0,
+        referer: String(req.headers.referer ?? ''), ua: String(req.headers['user-agent'] ?? ''), known: !!req.routeOptions.url && rep.statusCode !== 404 }) + '\n');
+    } catch { /* the log must never break a request */ }
+  });
   // Everything after this runs as the person the request is for.
   app.addHook('onRequest', (req, _rep, done) => { const t = (req as any).tenant as Tenant | null; if (t) tenants.enter(t, done); else done(); });
   app.addHook('onSend', async (req, rep) => {
     if (/^\/(api\/)?s\//.test(req.url)) rep.header('X-Robots-Tag', 'noindex, nofollow'); // share pages are never for search engines
-    rep.header('Content-Security-Policy', anyActive(sys) ? CSP_TS(CSP) : CSP).header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'no-referrer').header('X-Frame-Options', 'DENY').header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    rep.header('Content-Security-Policy', anyActive(sys) || (req as any).turnstilePage ? CSP_TS(CSP) : CSP).header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'no-referrer').header('X-Frame-Options', 'DENY').header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
   });
   // Never echo internal errors (SQL, file paths) to the client.
   app.setErrorHandler((e, _req, rep) => {
@@ -684,6 +722,10 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
   startup.push(setTimeout(cleanLowRatings, 2000));
   const cleanupTimer = setInterval(cleanLowRatings, 60_000); cleanupTimer.unref();
   app.addHook('onClose', async () => clearInterval(cleanupTimer));
+  // CrowdSec: keep the bans read even when no one is visiting, and Cloudflare's copy of them (if asked for) up to date.
+  const crowdsecTick = () => { if (crowdsecOn(sys)) void pullDecisions(sys).then(() => syncEdge(sys, baseCfg.cloudflareApi)).catch(() => undefined); else void syncEdge(sys, baseCfg.cloudflareApi).catch(() => undefined); };
+  const crowdsecTimer = setInterval(crowdsecTick, STREAM_EVERY_MS); crowdsecTimer.unref();
+  app.addHook('onClose', async () => clearInterval(crowdsecTimer));
   for (const t of startup) t.unref();
   app.decorate('frames', { sys, tenants });
   app.addHook('onClose', async () => { for (const t of startup) clearTimeout(t); for (const t of tenants.all()) tenants.forget(t.user.id); sys.close(); });

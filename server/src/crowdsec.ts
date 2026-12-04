@@ -5,30 +5,50 @@ import { getSetting, setSetting, type DB } from './db.js';
 import { envBool } from './env.js';
 
 /**
- * CrowdSec: refuse visitors that an existing CrowdSec Security Engine has banned, and tell it about addresses that keep failing to sign in.
+ * CrowdSec: refuse visitors that an existing CrowdSec Security Engine has banned, challenge the ones it wants a captcha from, and tell it
+ * about addresses that misbehave (failed sign-ins, floods, scanners, guessed share links).
  * Two credentials, both from `cscli` on the CrowdSec side and both write-only here:
- *  - a bouncer key (cscli bouncers add frames) to ask whether an address is banned and to list the bans;
- *  - optionally a machine (cscli machines add frames) to add and remove bans from Settings, and to report repeated failed sign-ins.
- * Checks fail open unless the administrator chose otherwise, and CROWDSEC_DISABLE=true switches it all off (the way back in after a
- * mistake). Nothing here ever throws: the ban check runs on every request.
+ *  - a bouncer key (cscli bouncers add frames) to read the bans, and to ask the AppSec component (CrowdSec's firewall) about a request;
+ *  - optionally a machine (cscli machines add frames) to add and remove bans from Settings, and to report misbehaving addresses.
+ * The bans are read as a stream (all of them once, then only the changes) and kept in memory, so checking a visitor never waits on
+ * CrowdSec. Checks fail open unless the administrator chose otherwise, and CROWDSEC_DISABLE=true switches it all off (the way back in
+ * after a mistake). Nothing here ever throws: the checks run on every request and from a timer.
  */
-export type CrowdsecCfg = { enabled: boolean; lapiUrl: string; machineId: string; failure: 'pass' | 'ban'; report: boolean };
-const DEFAULTS: CrowdsecCfg = { enabled: false, lapiUrl: '', machineId: '', failure: 'pass', report: true };
-/** Failed sign-ins from one address within the window that get it banned, and for how long. */
-export const REPORT_AFTER = 5, REPORT_WINDOW_MS = 10 * 60_000, REPORT_BAN = '4h';
+export type CrowdsecCfg = {
+  enabled: boolean; lapiUrl: string; machineId: string; failure: 'pass' | 'ban'; report: boolean;
+  /** Also block the bans at Cloudflare's edge (see crowdsecEdge.ts), so banned visitors never reach the tunnel. */
+  edge: boolean;
+  /** CrowdSec's AppSec component (its web application firewall), for example http://crowdsec:7422; '' = not used. */
+  appsecUrl: string;
+  /** Write one line per request to standard output, in the nginx "combined" format, for CrowdSec's agent to read. */
+  accessLog: boolean;
+};
+const DEFAULTS: CrowdsecCfg = { enabled: false, lapiUrl: '', machineId: '', failure: 'pass', report: true, edge: false, appsecUrl: '', accessLog: false };
+/** What gets an address reported: this many events within the window bans it for that long, as CrowdSec scenario frames/<kind>. */
+export const SIGNALS = {
+  'failed-sign-in': { after: 5, windowMs: 10 * 60_000, ban: '4h' }, // wrong passwords, two-factor codes or share-link PINs
+  flood: { after: 100, windowMs: 10 * 60_000, ban: '4h' }, // requests refused by the per-visitor ceiling (6000 a minute)
+  probe: { after: 3, windowMs: 10 * 60_000, ban: '24h' }, // asking for things Frames never serves (/wp-login.php, /.env)
+  'share-guess': { after: 10, windowMs: 10 * 60_000, ban: '4h' }, // share-link addresses that do not exist
+} as const;
+export type Signal = keyof typeof SIGNALS;
+export const REPORT_AFTER = SIGNALS['failed-sign-in'].after;
+/** How often the bans are read again, and how old they may be before they count as "CrowdSec cannot be reached". */
+export const STREAM_EVERY_MS = 10_000, STREAM_STALE_MS = 60_000;
 /** Bans CrowdSec pulls in from community blocklists: thousands of them, not something to list or manage here. */
 const COMMUNITY = new Set(['CAPI', 'lists']);
 
 export const loadCrowdsec = (sys: DB): CrowdsecCfg => ({ ...DEFAULTS, ...getSetting<Partial<CrowdsecCfg>>(sys, 'crowdsec', {}) });
-export const saveCrowdsec = (sys: DB, c: CrowdsecCfg) => { setSetting(sys, 'crowdsec', c); stateOf(sys).cache.clear(); stateOf(sys).token = null; };
+export const saveCrowdsec = (sys: DB, c: CrowdsecCfg) => { setSetting(sys, 'crowdsec', c); reset(sys); };
 export const hasKey = (sys: DB) => !!getSecret(sys, 'crowdsec');
 export const hasMachine = (sys: DB) => !!loadCrowdsec(sys).machineId && !!getSecret(sys, 'crowdsecMachine');
 export const setKeys = (sys: DB, key?: string, machinePassword?: string) => {
   if (key?.trim()) setSecret(sys, 'crowdsec', key.trim().slice(0, 500));
   if (machinePassword?.trim()) setSecret(sys, 'crowdsecMachine', machinePassword.trim().slice(0, 500));
-  stateOf(sys).cache.clear(); stateOf(sys).token = null;
+  reset(sys);
 };
 export const disabledByEnv = () => envBool('CROWDSEC_DISABLE', false);
+export const crowdsecOn = (sys: DB): CrowdsecCfg | null => on(sys);
 const on = (sys: DB) => { const c = loadCrowdsec(sys); return !disabledByEnv() && c.enabled && !!c.lapiUrl && hasKey(sys) ? c : null; };
 
 /** An address as CrowdSec writes it: IPv4 seen through an IPv6 socket loses its ::ffff: prefix. */
@@ -53,9 +73,31 @@ export function covers(t: { scope: string; value: string }, ip: string): boolean
   return bl.check(ip, net.isIP(ip) === 6 ? 'ipv6' : 'ipv4');
 }
 
-type State = { cache: Map<string, { ban: boolean; until: number }>; token: { jwt: string; until: number } | null; fails: Map<string, { n: number; until: number }> };
+/** One decision from the stream. Single addresses are kept by their written-out form, ranges in a BlockList. */
+type Dec = { value: string; range: boolean; type: string; origin: string };
+type Index = { ips: Map<string, string>; ban: net.BlockList; captcha: net.BlockList; counts: { ban: number; captcha: number; community: number } };
+type State = {
+  token: { jwt: string; until: number } | null; fails: Map<string, { n: number; until: number }>;
+  decisions: Map<string, Dec>; index: Index | null; loaded: boolean; lastOk: number; lastTry: number; error: string | null; pulling: Promise<void> | null;
+  /** Bumped by every reset, so a pull that was under way when the settings changed does not write over the new state. */
+  gen: number;
+};
 const states = new WeakMap<DB, State>();
-function stateOf(sys: DB): State { let s = states.get(sys); if (!s) states.set(sys, (s = { cache: new Map(), token: null, fails: new Map() })); return s; }
+function stateOf(sys: DB): State {
+  let s = states.get(sys);
+  if (!s) states.set(sys, (s = { token: null, fails: new Map(), decisions: new Map(), index: null, loaded: false, lastOk: 0, lastTry: 0, error: null, pulling: null, gen: 0 }));
+  return s;
+}
+/** The settings or keys changed: sign in again and read every ban again. */
+function reset(sys: DB) { const s = stateOf(sys); s.token = null; s.decisions.clear(); s.index = null; s.loaded = false; s.lastOk = 0; s.lastTry = 0; s.error = null; s.pulling = null; s.gen++; }
+
+/** An address written the one way, so 2001:DB8:0::1 and 2001:db8::1 are the same entry. */
+export function canonIp(ip: string): string {
+  ip = plainIp(ip.trim());
+  if (net.isIP(ip) !== 6) return ip;
+  try { return new URL(`http://[${ip}]`).hostname.slice(1, -1); } catch { return ip.toLowerCase(); }
+}
+const family = (ip: string) => (net.isIP(ip) === 6 ? 'ipv6' : 'ipv4');
 
 async function lapi(c: CrowdsecCfg, path: string, init: RequestInit & { timeout?: number }, as: 'bouncer' | 'machine' = 'bouncer'): Promise<unknown> {
   let r: Response;
@@ -83,24 +125,91 @@ async function machineToken(sys: DB, c: CrowdsecCfg): Promise<string> {
 }
 const asMachine = async (sys: DB, c: CrowdsecCfg) => ({ Authorization: `Bearer ${await machineToken(sys, c)}`, 'content-type': 'application/json' });
 
-/** Is this visitor banned? Answers from a five-second cache; when CrowdSec cannot be asked, follows the "when unreachable" choice (never for the local network). */
-export async function banned(sys: DB, ip: string): Promise<boolean> {
+/** Reads the bans: all of them the first time (startup=true), then only what changed. Never throws; a failure is kept for the page. */
+export function pullDecisions(sys: DB): Promise<void> {
+  const s = stateOf(sys);
+  if (s.pulling) return s.pulling;
+  const c = on(sys);
+  if (!c) return Promise.resolve();
+  const gen = s.gen, startup = !s.loaded;
+  s.lastTry = Date.now();
+  s.pulling = (async () => {
+    try {
+      const d = (await lapi(c, `/v1/decisions/stream?startup=${startup}&scopes=ip,range`, { headers: bouncer(sys), timeout: 10_000 })) as { new?: unknown; deleted?: unknown } | null;
+      if (gen !== s.gen) return;
+      if (startup) s.decisions.clear();
+      const key = (x: any) => (x.id != null ? `#${x.id}` : `${String(x.scope).toLowerCase()}|${x.value}|${x.type}|${x.origin}`);
+      for (const x of Array.isArray(d?.deleted) ? d.deleted : []) if (x && typeof x === 'object') s.decisions.delete(key(x));
+      for (const x of Array.isArray(d?.new) ? d.new : []) {
+        if (!x || typeof x !== 'object' || typeof x.value !== 'string') continue;
+        const scope = String(x.scope).toLowerCase();
+        if (scope === 'ip' && net.isIP(plainIp(x.value))) s.decisions.set(key(x), { value: canonIp(x.value), range: false, type: String(x.type), origin: String(x.origin ?? '') });
+        else if (scope === 'range' && target(x.value)?.scope === 'Range') s.decisions.set(key(x), { value: x.value, range: true, type: String(x.type), origin: String(x.origin ?? '') });
+        if (s.decisions.size > 500_000) break; // a guard on memory, far past any real blocklist
+      }
+      s.index = null; s.loaded = true; s.lastOk = Date.now(); s.error = null;
+    } catch (e) {
+      if (gen === s.gen) s.error = (e as Error).message;
+    } finally {
+      if (gen === s.gen) s.pulling = null;
+    }
+  })();
+  return s.pulling;
+}
+
+/** A read that starts after now: one already under way may have begun before a change just made. */
+export async function refresh(sys: DB): Promise<void> { await stateOf(sys).pulling; await pullDecisions(sys); }
+
+function indexOf(s: State): Index {
+  if (s.index) return s.index;
+  const ix: Index = { ips: new Map(), ban: new net.BlockList(), captcha: new net.BlockList(), counts: { ban: 0, captcha: 0, community: 0 } };
+  for (const d of s.decisions.values()) {
+    if (d.type !== 'ban' && d.type !== 'captcha') continue;
+    ix.counts[d.type]++;
+    if (COMMUNITY.has(d.origin)) ix.counts.community++;
+    if (!d.range) { if (d.type === 'ban' || !ix.ips.has(d.value)) ix.ips.set(d.value, d.type); continue; } // a ban wins over a captcha
+    const [addr, bits] = d.value.split('/');
+    try { ix[d.type].addSubnet(addr, Number(bits), family(addr)); } catch { /* a range Node cannot read is skipped */ }
+  }
+  return (s.index = ix);
+}
+
+/** The bans as read, for Cloudflare (crowdsecEdge.ts): addresses and ranges that are banned, apart from the community blocklists unless asked. */
+export function bannedValues(sys: DB, community = false): string[] {
+  const s = stateOf(sys);
+  return [...new Set([...s.decisions.values()].filter((d) => d.type === 'ban' && (community || !COMMUNITY.has(d.origin))).map((d) => d.value))];
+}
+export const streamReady = (sys: DB) => { const s = stateOf(sys); return s.loaded && Date.now() - s.lastOk < STREAM_STALE_MS; };
+/** For the settings page: how the reading of the bans is going. */
+export function streamStatus(sys: DB) {
+  const s = stateOf(sys), ix = indexOf(s);
+  return { loaded: s.loaded, lastOk: s.lastOk ? new Date(s.lastOk).toISOString() : null, error: s.error, bans: ix.counts.ban, captchas: ix.counts.captcha, community: ix.counts.community };
+}
+
+/**
+ * What CrowdSec wants done with this visitor: 'ban', 'captcha' or null. Answers from the bans in memory; reads them first if they have
+ * never been read or are stale (waiting at most a second), and starts a fresh read in the background when they are older than
+ * STREAM_EVERY_MS. When they cannot be read, follows the "when unreachable" choice (never for the local network).
+ */
+export async function decisionFor(sys: DB, ip: string): Promise<'ban' | 'captcha' | null> {
   try {
     const c = on(sys);
-    ip = plainIp(ip ?? '');
-    if (!c || !net.isIP(ip)) return false;
-    const s = stateOf(sys), hit = s.cache.get(ip);
-    if (hit && hit.until > Date.now()) return hit.ban;
-    let ban: boolean;
-    try {
-      const d = await lapi(c, `/v1/decisions?ip=${encodeURIComponent(ip)}`, { headers: bouncer(sys), timeout: 1000 });
-      ban = Array.isArray(d) && d.some((x) => x?.type === 'ban');
-    } catch { return c.failure === 'ban' && !isInternalIp(ip); } // not cached: the next request asks again. The local network is spared so it can fix things.
-    if (s.cache.size >= 10_000) s.cache.delete(s.cache.keys().next().value!);
-    s.cache.set(ip, { ban, until: Date.now() + 5000 });
-    return ban;
-  } catch { return false; }
+    ip = canonIp(ip ?? '');
+    if (!c || !net.isIP(ip)) return null;
+    const s = stateOf(sys), since = Date.now() - s.lastTry;
+    // Never read, or too old to trust: wait (a second at most, and not again for two seconds after a failed try). Otherwise refresh behind.
+    if (!streamReady(sys) && (s.pulling || since > 2000)) await Promise.race([pullDecisions(sys), new Promise((r) => setTimeout(r, 1000).unref())]);
+    else if (since > STREAM_EVERY_MS) void pullDecisions(sys);
+    // CrowdSec cannot be read. "Block everyone" does so (the local network is spared so it can fix things); "let people in" still keeps
+    // out the bans it last read.
+    if (!streamReady(sys) && (c.failure === 'ban' || !s.loaded)) return c.failure === 'ban' && !isInternalIp(ip) ? 'ban' : null;
+    const ix = indexOf(s), fam = family(ip), hit = ix.ips.get(ip);
+    if (hit === 'ban' || ix.ban.check(ip, fam)) return 'ban';
+    if (hit === 'captcha' || ix.captcha.check(ip, fam)) return 'captcha';
+    return null;
+  } catch { return null; }
 }
+export const banned = async (sys: DB, ip: string) => (await decisionFor(sys, ip)) === 'ban';
 
 export type Decision = { id: number; value: string; scope: string; type: string; origin: string; scenario: string; duration: string };
 /** The bans now in force, apart from community blocklists (counted, not listed). */
@@ -127,14 +236,14 @@ export async function addBan(sys: DB, t: { scope: 'Ip' | 'Range'; value: string 
     decisions: [{ duration, type: 'ban', scope: t.scope, value: t.value, origin, scenario: reason }],
   };
   await lapi(c, '/v1/alerts', { method: 'POST', headers: await asMachine(sys, c), body: JSON.stringify([alert]) }, 'machine');
-  stateOf(sys).cache.clear();
+  await refresh(sys); // so the ban applies now, not at the next read
 }
 
 export async function removeBan(sys: DB, id: number): Promise<void> {
   const c = loadCrowdsec(sys);
   if (!c.lapiUrl) throw new Error('Add the Local API address first.');
   await lapi(c, `/v1/decisions/${id}`, { method: 'DELETE', headers: await asMachine(sys, c) }, 'machine');
-  stateOf(sys).cache.clear();
+  await refresh(sys);
 }
 
 /** For Settings → Test: '' when each credential works, else the reason. The machine is only tried when one is saved. */
@@ -150,24 +259,85 @@ export async function test(sys: DB): Promise<{ bouncer: string; machine: string 
 }
 
 /**
- * A sign-in, password or PIN was wrong from this address. After REPORT_AFTER of them within REPORT_WINDOW_MS the address is banned in
- * CrowdSec for REPORT_BAN (as a machine, so it needs one). Addresses on this network are never reported: without TRUST_PROXY every
- * visitor seems to come from the reverse proxy, and banning it would lock everyone out.
+ * Something suspicious came from this address. After the signal's `after` of them within its window the address is banned in CrowdSec
+ * (as a machine, so it needs one). Addresses on this network are never reported: without TRUST_PROXY every visitor seems to come from the
+ * reverse proxy, and banning it would lock everyone out.
  */
-export function failedSignIn(sys: DB, ip: string): void {
+export function report(sys: DB, ip: string, kind: Signal): void {
   try {
     const c = on(sys);
     ip = plainIp(ip ?? '');
     if (!c || !c.report || !hasMachine(sys) || !net.isIP(ip) || isInternalIp(ip)) return;
-    const s = stateOf(sys), now = Date.now();
-    for (const [k, v] of s.fails) if (v.until < now) s.fails.delete(k);
+    const sig = SIGNALS[kind], s = stateOf(sys), now = Date.now(), k = `${kind}|${ip}`;
+    if (s.fails.size >= 10_000) for (const [key, v] of s.fails) if (v.until < now) s.fails.delete(key);
     if (s.fails.size >= 10_000) return;
-    const f = s.fails.get(ip) ?? { n: 0, until: now + REPORT_WINDOW_MS };
-    f.n++; s.fails.set(ip, f);
-    if (f.n < REPORT_AFTER) return;
-    s.fails.delete(ip);
-    addBan(sys, { scope: 'Ip', value: ip }, REPORT_BAN, 'frames/failed-sign-in', 'crowdsec')
-      .then(() => console.log(`CrowdSec: banned ${ip} for ${REPORT_BAN} after ${REPORT_AFTER} failed sign-ins.`))
+    const old = s.fails.get(k), f = old && old.until > now ? old : { n: 0, until: now + sig.windowMs };
+    f.n++; s.fails.set(k, f);
+    if (f.n < sig.after) return;
+    s.fails.delete(k);
+    addBan(sys, { scope: 'Ip', value: ip }, sig.ban, `frames/${kind}`, 'crowdsec')
+      .then(() => console.log(`CrowdSec: banned ${ip} for ${sig.ban} (frames/${kind}).`))
       .catch((e) => console.warn(`CrowdSec: could not report ${ip}: ${(e as Error).message}`));
-  } catch { /* never let reporting break a sign-in */ }
+  } catch { /* never let reporting break a request */ }
+}
+/** A sign-in, password, two-factor code or PIN was wrong from this address. */
+export const failedSignIn = (sys: DB, ip: string) => report(sys, ip, 'failed-sign-in');
+
+/** Paths Frames never serves and scanners always ask for. A visitor asking for several is looking for a way in. */
+const PROBE = /^\/(?:wp-|wordpress\/|xmlrpc\.php|phpmyadmin|pma\/|\.env|\.git\/|\.aws\/|\.ssh\/|\.htaccess|\.DS_Store|cgi-bin\/|actuator\/|vendor\/phpunit|boaform\/|HNAP1|server-status)|\.(?:php\d?|aspx?|jsp|cgi)(?:$|\/)/i;
+export const isProbe = (url: string) => PROBE.test((url ?? '').split('?')[0]);
+
+// ---------- AppSec: CrowdSec's web application firewall ----------
+/** Headers that carry the visitor's sign-in. CrowdSec does not need them to judge a request, and they must not end up in its alerts. */
+const PRIVATE_HEADERS = new Set(['cookie', 'authorization', 'cf-access-jwt-assertion', 'x-api-key', 'proxy-authorization']);
+const HOP_HEADERS = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'expect', 'content-length', 'host']);
+const APPSEC_BODY_MAX = 256 * 1024;
+let appsecWarned = 0;
+export type AppsecReq = { ip: string; method: string; url: string; host: string; headers: Record<string, string | string[] | undefined>; body?: unknown };
+
+/**
+ * Asks the AppSec component about one request: 'allow', 'ban' or 'captcha'. It sees the method, address, headers (not the sign-in ones)
+ * and a JSON body of up to 256 KB; uploads are not sent. It fails open: a slow, missing or misconfigured AppSec lets the request through.
+ */
+export async function appsec(sys: DB, r: AppsecReq): Promise<'allow' | 'ban' | 'captcha'> {
+  try {
+    const c = on(sys);
+    const ip = plainIp(r.ip ?? '');
+    if (!c || !c.appsecUrl || !net.isIP(ip) || isInternalIp(ip)) return 'allow';
+    let body: string | undefined;
+    if (r.body && typeof r.body === 'object') { const b = JSON.stringify(r.body); if (b.length <= APPSEC_BODY_MAX) body = b; }
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(r.headers)) if (v !== undefined && !PRIVATE_HEADERS.has(k) && !HOP_HEADERS.has(k) && !k.startsWith('x-crowdsec-')) headers[k] = Array.isArray(v) ? v.join(', ') : String(v);
+    Object.assign(headers, {
+      'X-Crowdsec-Appsec-Ip': ip, 'X-Crowdsec-Appsec-Uri': r.url, 'X-Crowdsec-Appsec-Host': r.host, 'X-Crowdsec-Appsec-Verb': r.method,
+      'X-Crowdsec-Appsec-Api-Key': getSecret(sys, 'crowdsec'), 'X-Crowdsec-Appsec-User-Agent': String(r.headers['user-agent'] ?? ''), 'X-Crowdsec-Appsec-Http-Version': '11',
+    });
+    const res = await fetch(c.appsecUrl, { method: body ? 'POST' : 'GET', headers, body, redirect: 'error', signal: AbortSignal.timeout(1000) });
+    if (res.status === 200) return 'allow';
+    if (res.status === 403) { const j = (await res.json().catch(() => ({}))) as { action?: unknown }; return j.action === 'captcha' ? 'captcha' : 'ban'; }
+    throw new Error(res.status === 401 ? 'AppSec did not accept the bouncer key.' : `AppSec answered ${res.status}.`);
+  } catch (e) {
+    if (Date.now() - appsecWarned > 600_000) { appsecWarned = Date.now(); console.warn(`CrowdSec AppSec: letting requests through: ${(e as Error).name === 'TimeoutError' ? 'it did not answer in time.' : (e as Error).message}`); }
+    return 'allow';
+  }
+}
+
+// ---------- the access log, for CrowdSec's agent to read ----------
+export const accessLogOn = (sys: DB) => !!on(sys)?.accessLog;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const two = (n: number) => String(n).padStart(2, '0');
+/** As nginx writes text in its log: a quote, a backslash, control and non-ASCII characters become \xNN, so a line can never be forged. */
+const logText = (v: string) => v.replace(/[^\x20-\x7e]|["\\]/g, (ch) => [...Buffer.from(ch)].map((b) => `\\x${b.toString(16).toUpperCase().padStart(2, '0')}`).join(''));
+/**
+ * One request as an nginx "combined" log line, which CrowdSec's nginx parser reads. Long random path segments (share-link and slide
+ * tokens) are left out, and so is the query of any request Frames answered (sign-in codes travel there); a query on an address Frames
+ * does not have is kept, since that is where probes put their payload.
+ */
+export function accessLine(r: { ip: string; method: string; url: string; status: number; bytes: number; referer?: string; ua?: string; known: boolean; at?: Date }): string {
+  const t = r.at ?? new Date();
+  const time = `${two(t.getUTCDate())}/${MONTHS[t.getUTCMonth()]}/${t.getUTCFullYear()}:${two(t.getUTCHours())}:${two(t.getUTCMinutes())}:${two(t.getUTCSeconds())} +0000`;
+  const [path, ...q] = (r.url ?? '').split('?');
+  const shown = path.replace(/\/[A-Za-z0-9_-]{16,}(?=\/|$)/g, '/-') + (q.length && !r.known ? `?${q.join('?')}` : '');
+  const ref = (r.referer ?? '').split('?')[0].replace(/\/[A-Za-z0-9_-]{16,}(?=\/|$)/g, '/-');
+  return `${plainIp(r.ip)} - - [${time}] "${logText(r.method)} ${logText(shown)} HTTP/1.1" ${r.status} ${r.bytes} "${logText(ref) || '-'}" "${logText(r.ua ?? '') || '-'}"`;
 }

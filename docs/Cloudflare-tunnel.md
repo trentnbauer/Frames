@@ -15,6 +15,8 @@ You need a domain that is on Cloudflare (its nameservers point to Cloudflare).
    | Permissions | Zone | DNS | Edit | always |
    | Permissions | Account | Access: Apps and Policies | Edit | Cloudflare Access: the protection box and the public share links |
    | Permissions | Account | Access: Organizations, Identity Providers, and Groups | Read | Cloudflare Access sign-in (finding your team domain) |
+   | Permissions | Account | Account Filter Lists | Edit | [CrowdSec](CrowdSec) bans blocked at Cloudflare (the IP list) |
+   | Permissions | Zone | Zone WAF | Edit | [CrowdSec](CrowdSec) bans blocked at Cloudflare (the firewall rule) |
    | Account Resources | Include | All accounts (or just yours) | | |
    | Zone Resources | Include | Specific zone | each domain you use | the App URL's domain and any portfolio address's |
 2. **Enter them** under *1. Let Frames use your Cloudflare account* in Settings, Cloudflare tunnel, then turn **Run the tunnel** on. It shows *Connected* once cloudflared has a connection.

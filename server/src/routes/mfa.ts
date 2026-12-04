@@ -3,6 +3,7 @@ import type { Auth } from '../auth.js';
 import { sessionIdOf } from '../auth.js';
 import type { Ctx, Row } from '../ctx.js';
 import { getUser, type User } from '../users.js';
+import { failedSignIn } from '../crowdsec.js';
 import { authenticationOptions, verifyAuthentication } from '../passkeys.js';
 import { beginTotp, confirmTotp, factorVerified, hasFactor, hasTotp, markFactor, mfaPolicy, mfaRequired, mfaStatus, policyApplies, removeTotp, setMfaPolicy, verifyTotp } from '../mfa.js';
 
@@ -43,7 +44,7 @@ export function registerMfa(app: FastifyInstance, x: Ctx, auth: Auth) {
   app.post('/api/me/mfa/totp/verify', async (req, rep) => {
     const user = userOf(req); if (!user) return rep.code(401).send({ error: 'Sign in first.' });
     if (limited(req, user)) return rep.code(429).send({ error: 'Too many attempts. Wait five minutes.' });
-    if (!verifyTotp(db, user.id, ((req.body ?? {}) as Row).code)) return rep.code(400).send({ error: 'That code is invalid or was already used. Try a new code.' });
+    if (!verifyTotp(db, user.id, ((req.body ?? {}) as Row).code)) { failedSignIn(db, req.ip); return rep.code(400).send({ error: 'That code is invalid or was already used. Try a new code.' }); }
     markFactor(db, sessionIdOf(req)!); return { ok: true };
   });
   app.delete('/api/me/mfa/totp', async (req, rep) => {
@@ -51,7 +52,7 @@ export function registerMfa(app: FastifyInstance, x: Ctx, auth: Auth) {
     const status = mfaStatus(db, user, sessionIdOf(req));
     if (policyApplies(db, user) && !status.verifiedPasskeys) return rep.code(403).send({ error: 'Your server requires two-factor authentication. Add a passkey before removing your authenticator.' });
     if (limited(req, user)) return rep.code(429).send({ error: 'Too many attempts. Wait five minutes.' });
-    if (!verifyTotp(db, user.id, ((req.body ?? {}) as Row).code)) return rep.code(400).send({ error: 'Enter a new authenticator or recovery code.' });
+    if (!verifyTotp(db, user.id, ((req.body ?? {}) as Row).code)) { failedSignIn(db, req.ip); return rep.code(400).send({ error: 'Enter a new authenticator or recovery code.' }); }
     removeTotp(db, user.id); return { ok: true };
   });
   app.post('/api/me/mfa/passkey/options', async (req, rep) => {
