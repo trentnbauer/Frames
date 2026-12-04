@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { fillInOrder, fitTo, printedPages, spreadsOf, stackPair } from './Zines';
+import { cardPages, fillInOrder, fitTo, monthCells, monthOf, printedPages, spreadsOf, stackPair } from './Zines';
 
 it('lays pages out as the cover alone, facing pairs, and the back cover alone', () => {
   const printed = printedPages([{ layout: 'one', photos: [1] }, { layout: 'two', photos: [1, 2] }, { layout: 'spread', photos: [3] }]);
@@ -50,4 +50,21 @@ it('lays a notebook out a pair of pages an entry, the note facing the photo, and
   const r = fillInOrder(pages, [1, 2, 3, 4], 'notebook');
   expect(r.placed).toBe(3);
   expect(r.pages.map((p) => p.photos[0])).toEqual([1, 2, 3, 4]);
+});
+
+it('names a calendar\'s months from its start and finds where each starts', () => {
+  expect(monthOf('2026-11', 3)).toEqual({ year: 2027, month: 0 });
+  expect(monthCells(2027, 1, 'mon')).toEqual({ offset: 0, days: 28 });
+  expect(monthCells(2024, 8, 'sun')).toEqual({ offset: 0, days: 30 });
+});
+
+it('keeps a card\'s front and message when it changes between a postcard and a folded card', () => {
+  const msg = { on: true, body: 'Hi', pos: 'top' as const, font: 'serif' as const };
+  const postcard = [{ layout: 'one' as const, photos: [7] }, { layout: 'blank' as const, photos: [], text: msg }];
+  const folded = cardPages(postcard, true);
+  expect(folded).toHaveLength(4);
+  expect(folded[0].photos).toEqual([7]);
+  expect(folded[2].text).toEqual(msg);
+  expect(cardPages(folded, false)).toEqual(postcard);
+  expect(cardPages(folded, true)).toBe(folded);
 });

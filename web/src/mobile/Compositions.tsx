@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ZineList, type Zine } from '../screens/Zines';
 import { useNavigate } from 'react-router-dom';
 import { api, imgUrl, useApi } from '../api';
@@ -20,6 +20,9 @@ export function MobileCompositions() {
   const nav = useNavigate();
   const { openNew } = useUi();
   const { kind, stage, created, asc, q, set, setAll } = useCompositionsQuery();
+  // The kind tabs scroll sideways on a narrow phone: keep the chosen one in view.
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => { tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); }, [kind]);
   const colls = useApi<Collection[]>('/collections');
   const zines = useApi<Zine[]>('/zines');
   const sug = useApi<Idea[]>('/collections/suggestions');
@@ -54,7 +57,7 @@ export function MobileCompositions() {
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="var(--muted)" strokeWidth="1.4" strokeLinecap="round" aria-hidden><circle cx="7" cy="7" r="4.6" /><path d="m10.4 10.4 3.4 3.4" /></svg>
         <input value={q} onChange={(e) => set('find', e.target.value)} placeholder="Find a composition" aria-label="Find a composition" style={{ flex: 1, minWidth: 0, background: 'none', border: 0, outline: 'none', color: 'var(--text)', fontSize: 15 }} />
       </div>
-      <div role="tablist" aria-label="Kind" className="ptabs">
+      <div ref={tabs} role="tablist" aria-label="Kind" className="ptabs">
         {KINDS.map(([k, l]) => <button key={k} role="tab" aria-selected={kind === k} onClick={() => set('kind', k === 'frames' ? null : k)}>{l} <span style={count}>{ofKind(k).length}</span></button>)}
       </div>
       <Seg label="Stage" value={stage} onPick={(k) => set('stage', k === 'progress' ? null : k)}

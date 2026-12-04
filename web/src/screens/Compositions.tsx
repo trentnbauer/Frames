@@ -25,7 +25,7 @@ const ago = (iso: string | null | undefined) => {
 };
 
 
-/** Compositions: frames, zines, carousels and notebooks, each by stage (Progress, Review, Done), from the design. */
+/** Compositions: frames, zines, carousels, notebooks, calendars and cards, each by stage (Progress, Review, Done), from the design. */
 export function Compositions() {
   return usePhoneWidth() ? <MobileCompositions /> : <DesktopCompositions />;
 }
@@ -84,7 +84,7 @@ function DesktopCompositions() {
   useShortcuts([{ key: 'n', label: makeLabel, run: make }]);
   const header = <>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 24, marginBottom: 24 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}><h1 style={{ font: "400 48px/1 'Instrument Serif',Georgia,serif", margin: 0 }}>Compositions</h1><span style={{ fontSize: 13, color: 'var(--muted)' }}>{[plural(ofKind('frames'), 'frame', 'frames'), plural(ofKind('zines'), 'zine', 'zines'), plural(ofKind('carousels'), 'carousel', 'carousels'), plural(ofKind('notebooks'), 'notebook', 'notebooks')].join(' · ')}</span></div>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}><h1 style={{ font: "400 48px/1 'Instrument Serif',Georgia,serif", margin: 0 }}>Compositions</h1><span style={{ fontSize: 13, color: 'var(--muted)' }}>{[plural(ofKind('frames'), 'frame', 'frames'), plural(ofKind('zines'), 'zine', 'zines'), plural(ofKind('carousels'), 'carousel', 'carousels'), plural(ofKind('notebooks'), 'notebook', 'notebooks'), plural(ofKind('calendars'), 'calendar', 'calendars'), plural(ofKind('cards'), 'card', 'cards')].join(' · ')}</span></div>
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12, flex: 'none' }}><button onClick={make} style={{ display: 'inline-flex', alignItems: 'center', height: 48, padding: '0 24px', borderRadius: 999, background: 'var(--btn-bg)', color: 'var(--btn-fg)', fontWeight: 500, fontSize: 15 }}>{makeLabel}</button><Kbd k="N" /></span>
     </div>
     <div className="comp-bar">
