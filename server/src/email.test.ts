@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSession, SESSION_COOKIE } from './auth.js';
 import { CODE_ALPHABET, checkCode, checkSmtp, cleanCode, issueCode, mailer, newCode, render, saveSmtp, logRows, logCsv, retryFailed, sendMail } from './email.js';
 import { setSetting, type DB } from './db.js';
-import { resolveUser, type Who } from './users.js';
+import { getUser, invite, resolveUser, type Who } from './users.js';
 import { cleanup, makeEnv, type Env } from './testutil.js';
 
 /** Emailed sign-in codes, SMTP health, the email log and the two templates. Nothing here reaches a real mail server. */
@@ -128,6 +128,17 @@ describe('signing in with a code', () => {
     const me = (await call('GET', '/api/me', undefined, { cookie })).body;
     expect(me.user).toMatchObject({ email: 'visitor@elsewhere.test' });
     expect(me.role).toBe('guest');
+  });
+  it('claims an invitation, so the invited person gets a library', async () => {
+    const u = invite(sys, 'invitee@x.test');
+    const stale = { cookie: `${SESSION_COOKIE}=${createSession(sys, u.id)}` };
+    expect((await call('GET', '/api/photos', undefined, stale)).status).toBe(401);
+    sent.length = 0;
+    await call('POST', '/api/public/auth/email/send', { email: 'invitee@x.test' });
+    const v = await call('POST', '/api/public/auth/email/verify', { email: 'invitee@x.test', code: lastCode() });
+    const cookie = String(v.headers['set-cookie']).split(';')[0];
+    expect(getUser(sys, u.id)!.invited).toBe(false);
+    expect((await call('GET', '/api/photos', undefined, { cookie })).status).toBe(200);
   });
   it('limits how many codes one address can ask for', async () => {
     let last = 200;

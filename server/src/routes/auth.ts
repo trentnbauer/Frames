@@ -222,7 +222,8 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
     const existing = findByEmail(db, email);
     const invited = !!db.prepare("SELECT 1 FROM users WHERE provider = 'invite' AND sub = ?").get(email);
     const listed = !!conf.open || isAllowed(who, conf.allow) || invited;
-    const user = existing ?? (listed || guestFlow(b) ? resolveUser(db, who, signupsOn(db, cfg.allowSignups !== false), !listed) : null);
+    // An invitation has this address too, but resolveUser must claim it before it has a library.
+    const user = (existing?.invited ? null : existing) ?? (listed || guestFlow(b) ? resolveUser(db, who, signupsOn(db, cfg.allowSignups !== false), !listed) : null);
     if (!user || user.disabled) return rep.code(403).send({ error: 'This address is not allowed to use this Frames. Ask the owner to add it.' });
     rep.header('Set-Cookie', withDevice(req, user, sessionCookie(createSession(db, user.id), auth.isSecure(req))));
     return { ok: true, returnTo: safeReturn(b.returnTo) };
