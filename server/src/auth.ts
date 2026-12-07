@@ -128,7 +128,7 @@ export function sessionUser(sys: DB, req: FastifyRequest): User | null {
   const s = sys.prepare('SELECT user_id, expires, last_seen FROM sessions WHERE id = ?').get(id) as { user_id: number; expires: string; last_seen: string } | undefined;
   if (!s || new Date(s.expires).getTime() < Date.now()) return null;
   const user = getUser(sys, s.user_id);
-  if (!user || user.disabled) return null;
+  if (!user || user.disabled || user.invited) return null; // an unclaimed invitation is not signed in
   // Sliding expiry: using it keeps it alive, written at most once a day.
   if (Date.now() - new Date(s.last_seen).getTime() > 86_400_000) sys.prepare('UPDATE sessions SET last_seen = ?, expires = ? WHERE id = ?').run(new Date().toISOString(), new Date(Date.now() + SESSION_DAYS * 86_400_000).toISOString(), id);
   return user;
