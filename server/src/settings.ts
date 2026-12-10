@@ -18,6 +18,8 @@ export type Settings = {
   autoRemove: boolean;
   autoRemoveBelow: number;
   autoRemoveAfter: number;
+  /** Each new photoshoot starts protected: it cannot be removed, by hand or by the clean-up, until it is unprotected. */
+  protectNewShoots: boolean;
   /** Bin votes (your own) that remove a photograph from Frames. 0 turns it off. */
   binVotes: number;
   /** Suggest taking out photographs whose average rating, after all their sessions, is below this (0 = never suggest). */
@@ -54,6 +56,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoRemove: false,
   autoRemoveBelow: 2,
   autoRemoveAfter: 4,
+  protectNewShoots: false,
   binVotes: 3,
   deleteBelow: 2,
   todoReasons: TODO_DEFAULT,
@@ -97,6 +100,7 @@ export function saveSettings(db: DB, patch: Partial<Settings>): Settings {
   if (patch.reviewSize !== undefined) next.reviewSize = Math.min(100, Math.max(3, Math.round(Number(patch.reviewSize)) || cur.reviewSize));
   if (patch.ratingStyle === 'emoji' || patch.ratingStyle === 'stars') next.ratingStyle = patch.ratingStyle;
   if (typeof patch.newShootsFirst === 'boolean') next.newShootsFirst = patch.newShootsFirst;
+  if (typeof patch.protectNewShoots === 'boolean') next.protectNewShoots = patch.protectNewShoots;
   if (typeof patch.archiveSuggest === 'boolean') next.archiveSuggest = patch.archiveSuggest;
   if (patch.autoRemove !== undefined) { if (typeof patch.autoRemove !== 'boolean') throw new BadSetting('Choose whether automatic removal is enabled.'); next.autoRemove = patch.autoRemove; }
   if (patch.autoRemoveBelow !== undefined) { const n = Number(patch.autoRemoveBelow); if (typeof patch.autoRemoveBelow !== 'number' || !Number.isFinite(n) || n < 1 || n > 4.5 || !Number.isInteger(n * 2)) throw new BadSetting('Automatic removal needs a threshold from 1 to 4.5 in half-point steps.'); next.autoRemoveBelow = n; }

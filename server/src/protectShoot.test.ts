@@ -65,3 +65,13 @@ it('takes a bin-voted photograph in a protected shoot out of review instead of s
   expect((await a.get('/api/review/session')).body.queue).toEqual([]);
   expect((env.db.prepare('SELECT next_review_at n FROM photos WHERE id = ?').get(id) as { n: string | null }).n).toBeNull();
 });
+
+it('protects each new shoot when Protect new shoots is on, and only then', async () => {
+  const made = async (name: string) => { const id = (await a.post('/api/shoots', { name })).body.id; return ((await a.get('/api/shoots')).body as any[]).find((s) => s.id === id); };
+  expect((await made('Before')).protected).toBe(false);
+  expect((await a.put('/api/settings', { protectNewShoots: true })).body.protectNewShoots).toBe(true);
+  expect((await made('After')).protected).toBe(true);
+  expect((await shoot()).protected).toBe(false); // shoots made before are not changed
+  await a.put('/api/settings', { protectNewShoots: false });
+  expect((await made('Off again')).protected).toBe(false);
+});

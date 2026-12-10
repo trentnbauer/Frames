@@ -50,6 +50,8 @@ Removal decisions open in a dedicated full-screen review, with Back/Escape, a la
 
 Photos in any composition (including candidates and Done compositions), and photos in shoots with active, unexpired share links, are excluded from both removal suggestions and automatic removal. Confirmed Delete rechecks eligibility on the server so newly shared or composed photos are protected even if the displayed suggestion was loaded earlier. Revoked or expired shoot shares do not block eligibility.
 
+A shoot marked **Protected** (its page in the Library) can't be removed, and its photos are never removed by the clean-up or by hand, until you unprotect it. **Settings → Reviews → Clean-up → Protect new shoots** (off by default) makes every shoot you create from then on start protected, including the shoots made when you split one by day. Shoots you already have are not changed, and a shoot split off a protected one stays protected.
+
 Removed records can be restored during the configured recovery period; see [Recovery and Undo](Recovery-and-undo).
 
 ## To do navigation
