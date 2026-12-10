@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { cardPages, fillInOrder, fitTo, monthCells, monthOf, printedPages, spreadsOf, stackPair } from './Zines';
+import { cardPages, fillInOrder, fitsOrientation, fitTo, monthCells, monthOf, printedPages, spreadsOf, stackPair } from './Zines';
 
 it('lays pages out as the cover alone, facing pairs, and the back cover alone', () => {
   const printed = printedPages([{ layout: 'one', photos: [1] }, { layout: 'two', photos: [1, 2] }, { layout: 'spread', photos: [3] }]);
@@ -67,4 +67,10 @@ it('keeps a card\'s front and message when it changes between a postcard and a f
   expect(folded[2].text).toEqual(msg);
   expect(cardPages(folded, false)).toEqual(postcard);
   expect(cardPages(folded, true)).toBe(folded);
+});
+
+it('fits a photo to an image set\'s orientation, a square one either way', () => {
+  expect([0.75, 1, 1.5].map((ar) => fitsOrientation(ar, 'portrait'))).toEqual([true, true, false]);
+  expect([0.75, 1, 1.5].map((ar) => fitsOrientation(ar, 'landscape'))).toEqual([false, true, true]);
+  expect([0.75, 1.5].map((ar) => fitsOrientation(ar))).toEqual([true, true]);
 });

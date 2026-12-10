@@ -240,7 +240,7 @@ function saveDemoZine(id: number, body: Record<string, unknown>): Zine {
   if (stage !== undefined && !['progress', 'review', 'done'].includes(stage)) zineError('The stage is progress, review or done.');
   if (Object.keys(body).some(k => k !== 'stage') && (stage ?? z.stage) === 'done') zineError(`This ${z.kind} is done. Choose Progress or Review to change it.`);
   const ids = (v: unknown) => Array.isArray(v) ? [...new Set(v.filter((n): n is number => Number.isInteger(n) && n > 0))] : zineError('List the photographs by number.');
-  const keep = ['name', 'pageSize', 'colour', 'margin', 'pages', 'pageCount'] as const;
+  const keep = ['name', 'pageSize', 'colour', 'margin', 'pages', 'pageCount', 'orientation'] as const;
   const next: Zine = { ...z, ...Object.fromEntries(keep.filter(k => body[k] !== undefined).map(k => [k, body[k]])), ...(stage ? { stage } : {}) };
   if (body.options !== undefined) next.options = { ...z.options, ...(body.options as Zine['options']) };
   if (body.candidates !== undefined) next.candidates = ids(body.candidates);

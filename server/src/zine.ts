@@ -59,6 +59,9 @@ export function monthOf(start: string, entry: number): { year: number; month: nu
   const [y, mo] = start.split('-').map(Number), k = mo - 1 + entry - 1;
   return { year: y + Math.floor(k / 12), month: ((k % 12) + 12) % 12 };
 }
+/** Which photographs an image set takes: portrait, landscape or both (mixed). It is kept in the options. */
+export const ORIENTATIONS = ['portrait', 'landscape', 'mixed'] as const;
+export const orientationOf = (s: string | undefined): (typeof ORIENTATIONS)[number] => { try { const o = JSON.parse(s ?? '{}')?.orientation; return ORIENTATIONS.includes(o) ? o : 'mixed'; } catch { return 'mixed'; } };
 export const MAX_SLIDES = 20; // Instagram's carousel limit
 export type PageSize = keyof typeof SIZES;
 /**
@@ -328,7 +331,7 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
   const dto = (z: ZineRow) => {
     const pages = readPages(z.pages), ids = readIds(z.candidates);
     const live = ids.length ? new Set((db.prepare(`SELECT id FROM photos WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as { id: number }[]).map((r) => r.id)) : new Set<number>();
-    return { id: z.id, kind: z.kind, colour: z.colour, name: z.name, pageSize: z.page_size, margin: z.margin, pages, pageCount: z.page_count, options: readOptions(z.options), candidates: ids.filter((id) => live.has(id)), printedCount: printedPages(pages, z.page_count, z.kind).length, coverId: pages.flatMap((p) => p.photos).find((id) => id != null) ?? (z.kind === 'set' ? ids.find((id) => live.has(id)) ?? null : null), stage: z.stage ?? 'progress', createdAt: z.created_at, updatedAt: z.updated_at };
+    return { id: z.id, kind: z.kind, colour: z.colour, name: z.name, pageSize: z.page_size, margin: z.margin, pages, pageCount: z.page_count, options: readOptions(z.options), candidates: ids.filter((id) => live.has(id)), printedCount: printedPages(pages, z.page_count, z.kind).length, coverId: pages.flatMap((p) => p.photos).find((id) => id != null) ?? (z.kind === 'set' ? ids.find((id) => live.has(id)) ?? null : null), stage: z.stage ?? 'progress', ...(z.kind === 'set' ? { orientation: orientationOf(z.options) } : {}), createdAt: z.created_at, updatedAt: z.updated_at };
   };
   const get = (id: unknown) => db.prepare('SELECT * FROM zines WHERE id = ?').get(num(id)) as ZineRow | undefined;
   const name = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 120) : null);
@@ -378,6 +381,11 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
     }
     if (b.pageCount !== undefined) { if (z.kind !== 'zine' || !PAGE_COUNTS.includes(b.pageCount as 8)) return rep.code(400).send({ error: 'A zine has 8, 16 or 24 pages.' }); set.page_count = b.pageCount as number; }
     if (b.options !== undefined) { if (z.kind !== 'calendar') return rep.code(400).send({ error: 'Only a calendar has options.' }); const o = parseOptions(b.options); if (typeof o === 'string') return rep.code(400).send({ error: o }); set.options = JSON.stringify({ ...readOptions(z.options), ...o }); }
+    if (b.orientation !== undefined) {
+      if (z.kind !== 'set') return rep.code(400).send({ error: 'Only an image set has an orientation.' });
+      if (!ORIENTATIONS.includes(b.orientation as 'mixed')) return rep.code(400).send({ error: 'The orientation is portrait, landscape or mixed.' });
+      set.options = JSON.stringify({ orientation: b.orientation });
+    }
     if (b.candidates !== undefined) { const c = parseIds(b.candidates); if (!c) return rep.code(400).send({ error: 'List the candidates by photograph number.' }); set.candidates = JSON.stringify(c); }
     // Adding photographs (from Add to… Zine) puts them at the end of the candidates.
     if (b.addCandidates !== undefined) { const c = parseIds(b.addCandidates); if (!c) return rep.code(400).send({ error: 'List the photographs by number.' }); set.candidates = JSON.stringify([...new Set([...readIds(set.candidates ?? z.candidates), ...c])].slice(0, MAX_CANDIDATES)); }

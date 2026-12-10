@@ -211,6 +211,13 @@ it('makes a set: only its photographs, in order, with no pages, PDF or slides', 
   expect((await a.put(`/api/zines/${s.id}`, { candidates: [ids[0]] })).body).toMatchObject({ candidates: [ids[0]], coverId: ids[0] });
   expect((await a.get(`/api/zines/${s.id}/pdf`)).status).toBe(404); // exported as the originals, from the web app
   expect((await a.get(`/api/zines/${s.id}/zip`)).status).toBe(404);
+  expect(s.orientation).toBe('mixed');
+  expect((await a.put(`/api/zines/${s.id}`, { orientation: 'portrait' })).body.orientation).toBe('portrait');
+  expect((await a.get(`/api/zines/${s.id}`)).body.orientation).toBe('portrait');
+  expect((await a.put(`/api/zines/${s.id}`, { orientation: 'square' })).body.error).toMatch(/portrait, landscape or mixed/);
+  const zine = (await a.post('/api/zines', {})).body;
+  expect(zine.orientation).toBeUndefined();
+  expect((await a.put(`/api/zines/${zine.id}`, { orientation: 'portrait' })).body.error).toMatch(/Only an image set/);
 });
 
 const pdfPages = (b: Buffer) => { const t = b.toString('latin1'); return { n: (t.match(/\/Type \/Page /g) ?? []).length, box: /\/MediaBox \[([^\]]+)\]/.exec(t)![1] }; };
