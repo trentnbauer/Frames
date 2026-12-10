@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { fillInOrder, fitTo, printedPages, spreadsOf, stackPair } from './Zines';
+import { fillInOrder, fitsOrientation, fitTo, printedPages, spreadsOf, stackPair } from './Zines';
 
 it('lays pages out as the cover alone, facing pairs, and the back cover alone', () => {
   const printed = printedPages([{ layout: 'one', photos: [1] }, { layout: 'two', photos: [1, 2] }, { layout: 'spread', photos: [3] }]);
@@ -42,4 +42,10 @@ it('adds a slide a photo to a carousel, up to 20', () => {
   const r = fillInOrder([], Array.from({ length: 25 }, (_, i) => i + 1), 'carousel');
   expect(r.pages).toHaveLength(20);
   expect(r.placed).toBe(20);
+});
+
+it('fits a photo to an image set\'s orientation, a square one either way', () => {
+  expect([0.75, 1, 1.5].map((ar) => fitsOrientation(ar, 'portrait'))).toEqual([true, true, false]);
+  expect([0.75, 1, 1.5].map((ar) => fitsOrientation(ar, 'landscape'))).toEqual([false, true, true]);
+  expect([0.75, 1.5].map((ar) => fitsOrientation(ar))).toEqual([true, true]);
 });

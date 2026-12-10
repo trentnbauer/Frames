@@ -21,7 +21,10 @@ export type Arrange = 'portraits-top' | 'landscape-top';
 type ZinePage = { layout: Layout; photos: (number | null)[]; text?: PageText; arrange?: Arrange };
 type PageSize = 'a3-fold' | 'a4-fold' | 'a5' | 'a6' | 'square' | '4:5' | '3:4' | '1:1';
 type Kind = 'zine' | 'carousel' | 'set';
-export type Zine = { id: number; kind: Kind; colour: string; name: string; pageSize: PageSize; margin: number; pages: ZinePage[]; pageCount: number; candidates: number[]; printedCount: number; coverId: number | null; stage: CompositionStageName; createdAt?: string; updatedAt: string };
+export type Zine = { id: number; kind: Kind; colour: string; name: string; pageSize: PageSize; margin: number; pages: ZinePage[]; pageCount: number; candidates: number[]; printedCount: number; coverId: number | null; stage: CompositionStageName; /** An image set's: which photos it takes. */ orientation?: Orientation; createdAt?: string; updatedAt: string };
+type Orientation = 'portrait' | 'landscape' | 'mixed';
+/** Whether a photo of this width over height fits an image set's orientation (a square one fits either). */
+export const fitsOrientation = (ar: number, o: Orientation = 'mixed') => o === 'mixed' || (o === 'portrait' ? ar <= 1 : ar >= 1);
 export const PAGE_COUNTS = [8, 16, 24] as const;
 // The demo has no server to render the PDF or slides.
 const DEMO = import.meta.env.VITE_FRAMES_DEMO === 'true';
@@ -165,7 +168,7 @@ export function ZineEditor() {
   const flash = (text: string, undo?: () => void) => { window.clearTimeout(toastTimer.current); setToast({ text, undo }); toastTimer.current = window.setTimeout(() => setToast(null), 7000); };
 
   // Each change shows at once and is saved; if saving fails, the zine is loaded again so what is shown is what is kept.
-  const save = (patch: Partial<Pick<Zine, 'name' | 'pageSize' | 'margin' | 'colour' | 'pages' | 'pageCount' | 'candidates' | 'stage'>>) => {
+  const save = (patch: Partial<Pick<Zine, 'name' | 'pageSize' | 'margin' | 'colour' | 'pages' | 'pageCount' | 'candidates' | 'stage' | 'orientation'>>) => {
     setZ((cur) => (cur ? { ...cur, ...patch } : cur));
     // A failure is said in the one toast, so nothing on the page moves when it appears or goes.
     return api<Zine>(`/zines/${z.id}`, { method: 'PUT', body: patch }).catch((e: Error) => { flash(`That change was not saved. ${e.message}`); loaded.reload(); });
@@ -467,6 +470,11 @@ export function ZineEditor() {
   const setPanel = (
     <section aria-label="Settings" style={{ display: 'flex', flexDirection: 'column', gap: 18, flex: 1 }}>
       <h2 style={{ font: `400 24px/1 ${serif}`, margin: 0 }}>{What}</h2>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <span style={eyebrow}>Photos</span>
+        <div className="seg zine-seg compact" role="group" aria-label="Orientation" style={{ alignSelf: 'flex-start' }}><SegSlider />{(['portrait', 'landscape', 'mixed'] as const).map((k) => segBtn((z.orientation ?? 'mixed') === k, cap(k), () => save({ orientation: k }), k))}</div>
+        <span style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>{z.orientation && z.orientation !== 'mixed' ? `Add photos offers only ${z.orientation} photos. Any that are not are marked.` : 'Portrait and landscape photos both fit.'}</span>
+      </div>
       <span style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>{settingsNote}</span>
       <button className="btn outline" style={{ ...pill, alignSelf: 'flex-start' }} onClick={() => setAdding(true)}>Add photos…</button>
       <span style={{ marginTop: 'auto', fontSize: 12.5, color: 'var(--faint)', borderTop: '1px solid var(--hair)', paddingTop: 14 }}>Download is in the Done panel. Remove with the bin by the name.</span>
@@ -477,9 +485,10 @@ export function ZineEditor() {
     <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${phone ? 120 : 160}px, 1fr))`, gap: 20, width: '100%' }}>
       {z.candidates.map((cid, i) => (
         <div key={cid} style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
-          <img src={imgUrl(cid, 'thumb')} alt="" style={{ width: '100%', aspectRatio: '1', objectFit: 'contain', display: 'block' }} />
+          <img src={imgUrl(cid, 'thumb')} alt="" onLoad={(e) => { const im = e.currentTarget; if (!ars[cid] && im.naturalHeight) setArs((a) => ({ ...a, [cid]: im.naturalWidth / im.naturalHeight })); }} style={{ width: '100%', aspectRatio: '1', objectFit: 'contain', display: 'block' }} />
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
             <span className="mono" style={{ flex: 1, fontSize: 11, color: 'var(--text2)' }}>{String(i + 1).padStart(2, '0')}</span>
+            {ars[cid] && !fitsOrientation(ars[cid], z.orientation) && <span title={`This set is ${z.orientation}`} style={{ padding: '1px 8px', borderRadius: 999, background: 'var(--chip)', color: 'var(--text)', fontSize: 11.5 }}>{ars[cid] > 1 ? 'Landscape' : 'Portrait'}</span>}
             {!readOnly && <button type="button" onClick={(e) => { e.stopPropagation(); removeCandidate(cid); }} style={{ color: 'var(--muted)', fontSize: 12 }} aria-label={`Remove photo ${i + 1} from the set`}>Remove</button>}
           </div>
         </div>
@@ -565,17 +574,17 @@ export function ZineEditor() {
         subtitle={`For ${word} ${pageNos(picking.entry)[0] ?? ''} · photos already on a ${word} are marked`}
         marks={new Map(z.candidates.flatMap((cid): [number, string][] => { const here = z.pages[picking.entry]?.photos[picking.slot] === cid; const at = placed.get(cid); return here ? [[cid, 'This one']] : at ? [[cid, `${carousel ? 'S' : 'P'} ${at.join(', ')}`]] : []; }))} />}
       {buffer && <BufferPost zineId={z.id} slides={printed.length} onClose={() => setBuffer(false)} onDone={(t) => { setBuffer(false); flash(t); }} />}
-      {adding && <PhotoPicker title="Add candidates" multiple onPick={(pid) => addCandidates([pid])} chosen={z.candidates} onClose={() => setAdding(false)} />}
+      {adding && <PhotoPicker title={isSet ? 'Add photos' : 'Add candidates'} keep={isSet ? (p) => fitsOrientation(p.w / Math.max(1, p.h), z.orientation) : undefined} multiple onPick={(pid) => addCandidates([pid])} chosen={z.candidates} onClose={() => setAdding(false)} />}
     </div>
   );
 }
 
 /** Choose a photograph: the zine's candidates first, then the library, with a search. With `multiple` it stays open, and ticks what is chosen. */
-function PhotoPicker({ onPick, onClose, candidates = [], title = 'Choose a photo', subtitle, marks, multiple = false, chosen = [] }: { onPick: (id: number) => void; onClose: () => void; candidates?: number[]; title?: string; subtitle?: string; marks?: Map<number, string>; multiple?: boolean; chosen?: number[] }) {
+function PhotoPicker({ onPick, onClose, candidates = [], title = 'Choose a photo', subtitle, marks, multiple = false, chosen = [], keep }: { onPick: (id: number) => void; onClose: () => void; candidates?: number[]; title?: string; subtitle?: string; marks?: Map<number, string>; multiple?: boolean; chosen?: number[]; keep?: (p: PhotoLite) => boolean }) {
   const [q, setQ] = useState(''), [settled, setSettled] = useState('');
   useEffect(() => { const t = window.setTimeout(() => setSettled(q.trim()), 250); return () => window.clearTimeout(t); }, [q]);
   const list = useApi<{ photos: PhotoLite[] }>(`/photos${settled ? `?query=${encodeURIComponent(settled)}` : ''}`);
-  const photos = list.data?.photos ?? [];
+  const photos = (list.data?.photos ?? []).filter((p) => !keep || keep(p));
   return (
     <Modal title={title} width={760} onClose={onClose}>
       {subtitle && <p style={{ margin: '-6px 0 14px', fontSize: 12.5, color: 'var(--muted)' }}>{subtitle}</p>}

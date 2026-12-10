@@ -32,6 +32,9 @@ const SHAPES = ['4:5', '3:4', '1:1'], ZINE_SIZES = ['a3-fold', 'a4-fold', 'a5', 
 const SIZES_OF: Record<Kind, string[]> = { zine: ZINE_SIZES, carousel: SHAPES, set: ['a5'] };
 const sizeOk = (kind: Kind, size: string) => SIZES_OF[kind].includes(size);
 const sizeError = (kind: Kind) => ({ carousel: 'The slide shape must be 4:5, 3:4 or 1:1.', zine: 'Choose the sheet to print on: a3-fold or a4-fold.', set: 'A set has no page size.' })[kind];
+/** Which photographs an image set takes: portrait, landscape or both (mixed). It is kept in the options. */
+export const ORIENTATIONS = ['portrait', 'landscape', 'mixed'] as const;
+export const orientationOf = (s: string | undefined): (typeof ORIENTATIONS)[number] => { try { const o = JSON.parse(s ?? '{}')?.orientation; return ORIENTATIONS.includes(o) ? o : 'mixed'; } catch { return 'mixed'; } };
 export const MAX_SLIDES = 20; // Instagram's carousel limit
 export type PageSize = keyof typeof SIZES;
 /**
@@ -209,7 +212,7 @@ export function pdfOf(jpegs: { data: Buffer; w: number; h: number }[], ptW: numb
   return Buffer.concat(chunks);
 }
 
-type ZineRow = { id: number; kind: Kind; colour: string; name: string; page_size: PageSize; margin: number; pages: string; page_count: number; candidates: string; stage: Stage; created_at: string; updated_at: string };
+type ZineRow = { id: number; kind: Kind; colour: string; name: string; page_size: PageSize; margin: number; pages: string; page_count: number; candidates: string; options: string; stage: Stage; created_at: string; updated_at: string };
 const readPages = (s: string): ZinePage[] => { try { const p = parsePages(JSON.parse(s)); return typeof p === 'string' ? [] : p; } catch { return []; } };
 const readIds = (s: string): number[] => { try { const v = JSON.parse(s); return Array.isArray(v) ? v.filter((id) => Number.isInteger(id) && id > 0) : []; } catch { return []; } };
 /** Photograph numbers from a request: whole and positive, each once, at most `max`; null when it is not a list. */
@@ -232,7 +235,7 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
   const dto = (z: ZineRow) => {
     const pages = readPages(z.pages), ids = readIds(z.candidates);
     const live = ids.length ? new Set((db.prepare(`SELECT id FROM photos WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as { id: number }[]).map((r) => r.id)) : new Set<number>();
-    return { id: z.id, kind: z.kind, colour: z.colour, name: z.name, pageSize: z.page_size, margin: z.margin, pages, pageCount: z.page_count, candidates: ids.filter((id) => live.has(id)), printedCount: printedPages(pages, z.page_count, z.kind).length, coverId: pages.flatMap((p) => p.photos).find((id) => id != null) ?? (z.kind === 'set' ? ids.find((id) => live.has(id)) ?? null : null), stage: z.stage ?? 'progress', createdAt: z.created_at, updatedAt: z.updated_at };
+    return { id: z.id, kind: z.kind, colour: z.colour, name: z.name, pageSize: z.page_size, margin: z.margin, pages, pageCount: z.page_count, candidates: ids.filter((id) => live.has(id)), printedCount: printedPages(pages, z.page_count, z.kind).length, coverId: pages.flatMap((p) => p.photos).find((id) => id != null) ?? (z.kind === 'set' ? ids.find((id) => live.has(id)) ?? null : null), stage: z.stage ?? 'progress', ...(z.kind === 'set' ? { orientation: orientationOf(z.options) } : {}), createdAt: z.created_at, updatedAt: z.updated_at };
   };
   const get = (id: unknown) => db.prepare('SELECT * FROM zines WHERE id = ?').get(num(id)) as ZineRow | undefined;
   const name = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 120) : null);
@@ -276,6 +279,11 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
       set.pages = JSON.stringify(p);
     }
     if (b.pageCount !== undefined) { if (z.kind !== 'zine' || !PAGE_COUNTS.includes(b.pageCount as 8)) return rep.code(400).send({ error: 'A zine has 8, 16 or 24 pages.' }); set.page_count = b.pageCount as number; }
+    if (b.orientation !== undefined) {
+      if (z.kind !== 'set') return rep.code(400).send({ error: 'Only an image set has an orientation.' });
+      if (!ORIENTATIONS.includes(b.orientation as 'mixed')) return rep.code(400).send({ error: 'The orientation is portrait, landscape or mixed.' });
+      set.options = JSON.stringify({ orientation: b.orientation });
+    }
     if (b.candidates !== undefined) { const c = parseIds(b.candidates); if (!c) return rep.code(400).send({ error: 'List the candidates by photograph number.' }); set.candidates = JSON.stringify(c); }
     // Adding photographs (from Add to… Zine) puts them at the end of the candidates.
     if (b.addCandidates !== undefined) { const c = parseIds(b.addCandidates); if (!c) return rep.code(400).send({ error: 'List the photographs by number.' }); set.candidates = JSON.stringify([...new Set([...readIds(set.candidates ?? z.candidates), ...c])].slice(0, MAX_CANDIDATES)); }
@@ -284,7 +292,7 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
     if (SHEETS[next.page_size] && next.page_count !== 8) return rep.code(400).send({ error: 'A zine folded from one sheet has 8 pages.' });
     if (next.page_count && printedPages(readPages(next.pages), next.page_count).length > next.page_count)
       return rep.code(400).send({ error: `That needs more than ${next.page_count} pages. Remove a page, or choose more pages.` });
-    db.prepare('UPDATE zines SET name = ?, page_size = ?, margin = ?, colour = ?, pages = ?, page_count = ?, candidates = ?, stage = ?, updated_at = ? WHERE id = ?').run(next.name, next.page_size, next.margin, next.colour, next.pages, next.page_count, next.candidates, next.stage ?? 'progress', next.updated_at, z.id);
+    db.prepare('UPDATE zines SET name = ?, page_size = ?, margin = ?, colour = ?, pages = ?, page_count = ?, candidates = ?, options = ?, stage = ?, updated_at = ? WHERE id = ?').run(next.name, next.page_size, next.margin, next.colour, next.pages, next.page_count, next.candidates, next.options ?? '{}', next.stage ?? 'progress', next.updated_at, z.id);
     return dto(next);
   });
   app.delete('/api/zines/:id', async (req, rep) => {

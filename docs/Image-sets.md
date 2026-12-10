@@ -9,6 +9,7 @@ Sets are listed on the **Compositions** page: choose **Sets** in the bar under t
 It opens in the same editor as a zine: the name and bin on the left, **Progress · Review · Done** on the right, the set's photos on the wall, numbered, and the panel beside it.
 
 - **+ Photos** (or **Add photos…** in the panel) adds photos from your library. **Remove** under a photo takes it out of the set; the photograph stays in Frames.
+- **Photos: Portrait, Landscape or Mixed** (the default), in the panel, says which photos the set is for. With Portrait or Landscape, **+ Photos** offers only photos of that shape (a square one fits either), and a photo already in the set that doesn't match shows a **Landscape** or **Portrait** mark, so you can take it out. Nothing is cropped or turned.
 - **Download originals** is in the **Done** panel. It saves the original file of each photo, numbered in the set's order (`1_name.jpg`, `2_name.jpg`, …). The files are not changed. There is no PDF.
 
 The bin by the name removes the set. Your photographs stay in Frames.
