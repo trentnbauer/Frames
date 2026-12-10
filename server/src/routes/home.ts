@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { getSetting, setSetting } from '../db.js';
 import type { Ctx, Row } from '../ctx.js';
+import { loadSettings } from '../settings.js';
 
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 /** "9 Nov 2026": the default name of a shoot made today. */
@@ -62,7 +63,8 @@ export function registerHome(app: FastifyInstance, x: Ctx) {
         let target = id;
         if (first) { db.prepare('UPDATE shoots SET name = ? WHERE id = ?').run(label.slice(0, 120), id); first = false; }
         else {
-          target = Number(db.prepare('INSERT INTO shoots(name, source, place, description, imported_at) VALUES(?, ?, ?, ?, ?)').run(label.slice(0, 120), s.source, s.place, '', s.imported_at).lastInsertRowid);
+          // A shoot split off a protected one stays protected.
+          target = Number(db.prepare('INSERT INTO shoots(name, source, place, description, imported_at, protected) VALUES(?, ?, ?, ?, ?, ?)').run(label.slice(0, 120), s.source, s.place, '', s.imported_at, s.protected || loadSettings(db).protectNewShoots ? 1 : 0).lastInsertRowid);
           db.prepare(`UPDATE photos SET shoot_id = ? WHERE id IN (${ids.map(() => '?').join(',')})`).run(target, ...ids);
         }
         made.push(target);

@@ -102,8 +102,8 @@ export function registerLibrary(app: FastifyInstance, x: Ctx) {
     const b = (req.body ?? {}) as Row;
     const name = String(b.name ?? '').trim();
     if (!name) return rep.code(400).send({ error: 'name required' });
-    const id = Number(db.prepare('INSERT INTO shoots(name, source, place, description, imported_at) VALUES(?, ?, ?, ?, ?)')
-      .run(name.slice(0, 120), 'Manual', String(b.place ?? '').slice(0, 120), String(b.description ?? '').slice(0, 1000), new Date().toISOString()).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO shoots(name, source, place, description, imported_at, protected) VALUES(?, ?, ?, ?, ?, ?)')
+      .run(name.slice(0, 120), 'Manual', String(b.place ?? '').slice(0, 120), String(b.description ?? '').slice(0, 1000), new Date().toISOString(), loadSettings(db).protectNewShoots ? 1 : 0).lastInsertRowid);
     // Optionally start it with photographs (used when accepting a suggested grouping, and when moving some into a new shoot).
     if (Array.isArray(b.photoIds)) moveInto(id, b.photoIds);
     return x.shootDto(one('SELECT * FROM shoots WHERE id = ?', id)!);
