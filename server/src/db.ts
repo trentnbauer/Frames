@@ -497,6 +497,18 @@ export const MIGRATIONS: ((db: DB) => void)[] = [
   (db) => { addColumn(db, 'zines', 'stage', "TEXT NOT NULL DEFAULT 'progress'"); },
   // A calendar's start month and first day of the week (and any later kind's own settings), as JSON.
   (db) => { addColumn(db, 'zines', 'options', "TEXT NOT NULL DEFAULT '{}'"); },
+  // Notebooks, calendars and cards became image sets: each keeps its photographs (those on its pages, in page order, then the other
+  // candidates) and loses its pages, notes and text, which a set does not have.
+  (db) => {
+    const list = (s: string): unknown[] => { try { const v = JSON.parse(s); return Array.isArray(v) ? v : []; } catch { return []; } };
+    const onPages = (s: string) => list(s).flatMap((p) => { const ph = (p as { photos?: unknown } | null)?.photos; return Array.isArray(ph) ? ph : []; });
+    const rows = db.prepare("SELECT id, pages, candidates FROM zines WHERE kind IN ('notebook', 'calendar', 'card')").all() as { id: number; pages: string; candidates: string }[];
+    const put = db.prepare("UPDATE zines SET kind = 'set', page_size = 'a5', pages = '[]', page_count = 0, options = '{}', candidates = ? WHERE id = ?");
+    for (const r of rows) {
+      const ids = [...onPages(r.pages), ...list(r.candidates)].filter((id): id is number => Number.isInteger(id) && (id as number) > 0);
+      put.run(JSON.stringify([...new Set(ids)].slice(0, 500)), r.id);
+    }
+  },
 ];
 
 /** The id of the hidden shoot that holds photographs that belong to no photoshoot, made the first time it is needed. */

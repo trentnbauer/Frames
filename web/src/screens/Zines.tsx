@@ -19,48 +19,26 @@ export type PageText = { on: boolean; body: string; pos: 'top' | 'middle' | 'bot
 /** Three photos: two portraits side by side with a landscape below, or the landscape on top. */
 export type Arrange = 'portraits-top' | 'landscape-top';
 type ZinePage = { layout: Layout; photos: (number | null)[]; text?: PageText; arrange?: Arrange };
-type PageSize = 'a3-fold' | 'a4-fold' | 'a5' | 'a6' | 'square' | '4:5' | '3:4' | '1:1' | 'pocket' | 'a4' | 'a3' | 'postcard' | 'postcard-6x4' | '5x7';
-type Kind = 'zine' | 'carousel' | 'notebook' | 'calendar' | 'card';
-/** A calendar's first month (YYYY-MM) and the day its weeks start on. */
-type ZineOptions = { start?: string; weekStart?: 'mon' | 'sun' };
-export type Zine = { id: number; kind: Kind; colour: string; name: string; pageSize: PageSize; margin: number; pages: ZinePage[]; pageCount: number; candidates: number[]; options?: ZineOptions; printedCount: number; coverId: number | null; stage: CompositionStageName; createdAt?: string; updatedAt: string };
+type PageSize = 'a3-fold' | 'a4-fold' | 'a5' | 'a6' | 'square' | '4:5' | '3:4' | '1:1';
+type Kind = 'zine' | 'carousel' | 'set';
+export type Zine = { id: number; kind: Kind; colour: string; name: string; pageSize: PageSize; margin: number; pages: ZinePage[]; pageCount: number; candidates: number[]; printedCount: number; coverId: number | null; stage: CompositionStageName; /** An image set's: which photos it takes. */ orientation?: Orientation; createdAt?: string; updatedAt: string };
+type Orientation = 'portrait' | 'landscape' | 'mixed';
+/** Whether a photo of this width over height fits an image set's orientation (a square one fits either). */
+export const fitsOrientation = (ar: number, o: Orientation = 'mixed') => o === 'mixed' || (o === 'portrait' ? ar <= 1 : ar >= 1);
 export const PAGE_COUNTS = [8, 16, 24] as const;
 // The demo has no server to render the PDF or slides.
 const DEMO = import.meta.env.VITE_FRAMES_DEMO === 'true';
-type Printed = { layout: Layout | 'left' | 'right' | 'note' | 'photo'; photos: (number | null)[]; entry: number | null };
+type Printed = { layout: Layout | 'left' | 'right'; photos: (number | null)[]; entry: number | null };
 
 const SLOTS: Record<Layout, number> = { one: 1, two: 2, three: 3, spread: 1, blank: 0 };
 const LAYOUTS: [Layout, string][] = [['one', 'One photo'], ['two', 'Two photos'], ['three', 'Three photos'], ['spread', 'Across two pages'], ['blank', 'Blank']];
 // The sheet a zine is printed on, folded into 8 pages (A3 makes A6 pages, A4 makes A7). A5, A6 and Square are for zines made before, one page per PDF page.
 const SHEETS: [PageSize, string, string][] = [['a4-fold', 'A4 sheet', '8 × A7 pages'], ['a3-fold', 'A3 sheet', '8 × A6 pages']];
-const SIZES: [PageSize, string, number][] = [['a3-fold', 'A3 sheet', 105 / 148.5], ['a4-fold', 'A4 sheet', 74.25 / 105], ['a5', 'A5', 148 / 210], ['a6', 'A6', 105 / 148], ['square', 'Square', 1], ['4:5', '4:5', 4 / 5], ['3:4', '3:4', 3 / 4], ['1:1', '1:1', 1], ['pocket', 'Pocket', 90 / 140], ['a4', 'A4', 210 / 297], ['a3', 'A3', 297 / 420], ['postcard', 'Postcard', 148 / 105], ['postcard-6x4', '6 × 4 in', 152.4 / 101.6], ['5x7', '5 × 7 in', 127 / 177.8]];
-// A calendar's paper, and a card's: two postcards (front and back) and two folded cards (front, inside, back).
-const CALENDAR_SIZES: [PageSize, string, string][] = [['a4', 'A4', '210 × 297 mm'], ['a3', 'A3', '297 × 420 mm']];
-const CARD_SIZES: [PageSize, string, string][] = [['postcard', 'Postcard', 'A6 postcard, 148 × 105 mm'], ['postcard-6x4', '6 × 4 in', 'Postcard, 6 × 4 inches'], ['a6', 'A6 folded', 'Folded card, 105 × 148 mm'], ['5x7', '5 × 7 in', 'Folded card, 5 × 7 inches']];
-export const isFolded = (s: PageSize) => s === 'a6' || s === '5x7';
-/** The share of a calendar page its photographs take; the month's dates fill the rest (as server/src/zine.ts CALENDAR_PHOTO). */
-const CALENDAR_PHOTO = 0.6;
-const monthName = (month: number) => new Intl.DateTimeFormat('en-GB', { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2000, month, 1)));
-/** The year and month (0–11) of a calendar's page `entry` (1–12; 0 is the cover). */
-export function monthOf(start: string, entry: number) { const [y, mo] = start.split('-').map(Number), k = mo - 1 + entry - 1; return { year: y + Math.floor(k / 12), month: ((k % 12) + 12) % 12 }; }
-/** Where the 1st falls (0 = first column) and how many days the month has. */
-export function monthCells(year: number, month: number, weekStart: 'mon' | 'sun') {
-  const first = new Date(Date.UTC(year, month, 1)).getUTCDay();
-  return { offset: weekStart === 'mon' ? (first + 6) % 7 : first, days: new Date(Date.UTC(year, month + 1, 0)).getUTCDate() };
-}
-/** The pages a card keeps when it changes between a postcard (front, back) and a folded card (front, inside left, inside right, back). The message moves with it. */
-export function cardPages(pages: ZinePage[], folded: boolean): ZinePage[] {
-  const blank: ZinePage = { layout: 'blank', photos: [] }, front = pages[0] ?? { layout: 'one', photos: [null] };
-  if (folded) return pages.length === 4 ? pages : [front, blank, { ...blank, text: pages[1]?.text }, blank];
-  return pages.length === 2 ? pages : [front, { ...blank, text: pages[2]?.text }];
-}
-// A notebook's paper: each photograph on a right-hand page, its number and note facing it.
-const NOTEBOOK_SIZES: [PageSize, string, string][] = [['pocket', 'Pocket', '90 × 140 mm'], ['a6', 'A6', '105 × 148 mm'], ['a5', 'A5', '148 × 210 mm']];
+const SIZES: [PageSize, string, number][] = [['a3-fold', 'A3 sheet', 105 / 148.5], ['a4-fold', 'A4 sheet', 74.25 / 105], ['a5', 'A5', 148 / 210], ['a6', 'A6', 105 / 148], ['square', 'Square', 1], ['4:5', '4:5', 4 / 5], ['3:4', '3:4', 3 / 4], ['1:1', '1:1', 1]];
 // A carousel's slide shapes, at Instagram's 1080 px width, and the colours round its photographs and pages.
 const SHAPES: [PageSize, string][] = [['4:5', '1080 × 1350'], ['3:4', '1080 × 1440'], ['1:1', '1080 × 1080']];
 const COLOURS: [string, string][] = [['ffffff', 'White'], ['000000', 'Black'], ['efede8', 'Paper']];
 const MAX_SLIDES = 20;
-const MAX_PAGES = 100; // the server's limit on laid-out pages
 const DEFAULT_TEXT: PageText = { on: false, body: '', pos: 'bottom', font: 'serif' };
 const serif = "'Instrument Serif',Georgia,serif", mono = "'IBM Plex Mono',monospace";
 const eyebrow: CSSProperties = { font: `500 11px ${mono}`, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--faint)' };
@@ -78,8 +56,7 @@ export const isSheet = (s: PageSize) => s === 'a3-fold' || s === 'a4-fold';
 export function printedPages(pages: ZinePage[], count = 0, kind: Kind = 'zine'): Printed[] {
   const out: Printed[] = [];
   pages.forEach((p, entry) => {
-    if (kind === 'notebook') out.push({ layout: 'note', photos: [], entry }, { layout: 'photo', photos: p.photos.slice(0, 1), entry });
-    else if (p.layout === 'spread') {
+    if (p.layout === 'spread') {
       if (kind === 'zine' && out.length % 2 === 0) out.push({ layout: 'blank', photos: [], entry: null }); // a carousel's spread starts on any slide
       out.push({ layout: 'left', photos: p.photos, entry }, { layout: 'right', photos: p.photos, entry });
     } else out.push({ layout: p.layout, photos: p.photos, entry });
@@ -104,13 +81,12 @@ export function spreadsOf(printed: Printed[]): [number | null, number | null][] 
   return rows;
 }
 
-/** Fill in order: each empty slot takes the next unplaced candidate; a carousel then adds a slide a photo, up to 20, and a notebook a page a photo. */
+/** Fill in order: each empty slot takes the next unplaced candidate; a carousel then adds a slide a photo, up to 20. */
 export function fillInOrder(pages: ZinePage[], candidates: number[], kind: Kind): { pages: ZinePage[]; placed: number } {
   const used = new Set(pages.flatMap((p) => p.photos).filter((id): id is number => id != null));
   const queue = candidates.filter((id) => !used.has(id));
   let placed = 0;
   const next = pages.map((p) => ({ ...p, photos: p.photos.map((id) => (id == null && queue.length ? (placed++, queue.shift()!) : id)) }));
-  if (kind === 'notebook') while (queue.length && next.length < MAX_PAGES) { next.push({ layout: 'one', photos: [queue.shift()!] }); placed++; }
   if (kind === 'carousel') while (queue.length && printedPages(next, 0, kind).length < MAX_SLIDES) { next.push({ layout: 'one', photos: [queue.shift()!] }); placed++; }
   return { pages: next, placed };
 }
@@ -118,7 +94,6 @@ export function fillInOrder(pages: ZinePage[], candidates: number[], kind: Kind)
 const sizeLabel = (s: PageSize) => SIZES.find(([k]) => k === s)?.[1] ?? 'A5';
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
-/** The zines, carousels or notebooks, as a section of Compositions, with New. */
 /** Zines or carousels. With `stage`, `find` or `order` (the Compositions bar), only those that match, in that order, and no heading row. */
 export function ZineList({ heading, kind = 'zine', stage, find = '', order }: { heading?: React.ReactNode; kind?: Kind; stage?: CompositionStageName; find?: string; order?: (a: Zine, b: Zine) => number }) {
   const nav = useNavigate();
@@ -133,12 +108,12 @@ export function ZineList({ heading, kind = 'zine', stage, find = '', order }: { 
   return (
     <section aria-label={`${cap(kind)}s`}>
       {heading && <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginBottom: 24 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flex: 1 }}>{heading}<span style={{ fontSize: 13, color: 'var(--muted)' }}>{carousel ? 'Instagram carousels of your photographs' : kind === 'notebook' ? 'A photograph a page, with a note facing it' : kind === 'calendar' ? 'A photograph for each month, printed as a wall calendar' : kind === 'card' ? 'Postcards and folded greetings cards' : 'Printable booklets of your photographs'}</span></div>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flex: 1 }}>{heading}<span style={{ fontSize: 13, color: 'var(--muted)' }}>{carousel ? 'Instagram carousels of your photographs' : kind === 'set' ? 'Photos gathered to export and make the artwork in another app' : 'Printable booklets of your photographs'}</span></div>
         <button className="btn outline" onClick={() => void make()}>New {what}</button>
       </div>}
       {err && <p role="alert">{err}</p>}
       {list.error && <p role="alert">{list.error}</p>}
-      {ofKind?.length === 0 && <p className="muted" style={{ maxWidth: 520, lineHeight: 1.5 }}>No {what}s yet. Start one here, or select photographs in the Library, choose <b style={{ fontWeight: 500 }}>Add to composition…</b>, then <b style={{ fontWeight: 500 }}>{carousel ? 'Instagram carousel' : cap(kind)}</b>.</p>}
+      {ofKind?.length === 0 && <p className="muted" style={{ maxWidth: 520, lineHeight: 1.5 }}>No {what}s yet. Start one here, or select photographs in the Library, choose <b style={{ fontWeight: 500 }}>Add to composition…</b>, then <b style={{ fontWeight: 500 }}>{carousel ? 'Instagram carousel' : kind === 'set' ? 'Image set' : cap(kind)}</b>.</p>}
       {!!ofKind?.length && mine?.length === 0 && <p className="muted">No {what}s here. Try another stage or search.</p>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 24 }}>
         {mine?.map((z) => (
@@ -147,7 +122,7 @@ export function ZineList({ heading, kind = 'zine', stage, find = '', order }: { 
               {z.coverId != null && <img src={imgUrl(z.coverId, 'thumb')} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />}
             </span>
             <span style={{ font: `400 22px/1.1 ${serif}` }}>{z.name}</span>
-            <span className="mono faint" style={{ fontSize: 11 }}>{z.printedCount} {carousel ? 'slides' : 'pages'} · {sizeLabel(z.pageSize)}{z.stage && z.stage !== 'progress' ? ` · ${cap(z.stage)}` : ''}</span>
+            <span className="mono faint" style={{ fontSize: 11 }}>{z.kind === 'set' ? `${z.candidates.length} photos` : `${z.printedCount} ${carousel ? 'slides' : 'pages'} · ${sizeLabel(z.pageSize)}`}{z.stage && z.stage !== 'progress' ? ` · ${cap(z.stage)}` : ''}</span>
           </button>
         ))}
       </div>
@@ -185,20 +160,16 @@ export function ZineEditor() {
   if (!z) return <div className="page-shell"><p className="muted">Loading…</p></div>;
 
   // A carousel is laid out like a zine, slides for pages: no cover, no facing pages, at most 20, and a zip of JPEGs instead of a PDF.
-  // A notebook is a page pair an entry: the photograph on the right, its number and note on the left. It is numbered by entry, as its pages are.
-  const carousel = z.kind === 'carousel', notebook = z.kind === 'notebook', zine = z.kind === 'zine', word = carousel ? 'slide' : 'page', Word = carousel ? 'Slide' : 'Page';
-  const What = cap(z.kind);
-  // A calendar is a cover and twelve months, a card a postcard's two sides or a folded card's four: always those pages, named, not numbered.
-  const calendar = z.kind === 'calendar', cardKind = z.kind === 'card', folded = cardKind && isFolded(z.pageSize), fixed = calendar || cardKind;
-  const start = z.options?.start ?? `${new Date().getFullYear()}-01`, weekStart = z.options?.weekStart ?? 'mon';
-  const postcardBack = (entry: number | null) => cardKind && !folded && entry === 1;
-  const entryName = (entry: number) => (calendar ? (entry === 0 ? 'Cover' : (({ year, month }) => `${monthName(month)} ${year}`)(monthOf(start, entry))) : (folded ? ['Front', 'Inside left', 'Inside right', 'Back'] : ['Front', 'Back'])[entry] ?? '');
+  const carousel = z.kind === 'carousel', zine = z.kind === 'zine', word = carousel ? 'slide' : 'page', Word = carousel ? 'Slide' : 'Page';
+  // A set is only its photographs (the candidates, in order), shown on the wall and downloaded as the originals for another app.
+  const isSet = z.kind === 'set';
+  const What = isSet ? 'Image set' : cap(z.kind);
   const readOnly = z.stage === 'done';
   const flash = (text: string, undo?: () => void) => { window.clearTimeout(toastTimer.current); setToast({ text, undo }); toastTimer.current = window.setTimeout(() => setToast(null), 7000); };
 
   // Each change shows at once and is saved; if saving fails, the zine is loaded again so what is shown is what is kept.
-  const save = (patch: Partial<Pick<Zine, 'name' | 'pageSize' | 'margin' | 'colour' | 'pages' | 'pageCount' | 'candidates' | 'stage' | 'options'>>) => {
-    setZ((cur) => (cur ? { ...cur, ...patch, ...(patch.options ? { options: { ...cur.options, ...patch.options } } : {}) } : cur));
+  const save = (patch: Partial<Pick<Zine, 'name' | 'pageSize' | 'margin' | 'colour' | 'pages' | 'pageCount' | 'candidates' | 'stage' | 'orientation'>>) => {
+    setZ((cur) => (cur ? { ...cur, ...patch } : cur));
     // A failure is said in the one toast, so nothing on the page moves when it appears or goes.
     return api<Zine>(`/zines/${z.id}`, { method: 'PUT', body: patch }).catch((e: Error) => { flash(`That change was not saved. ${e.message}`); loaded.reload(); });
   };
@@ -207,9 +178,8 @@ export function ZineEditor() {
   const printed = printedPages(z.pages, z.pageCount, z.kind);
   // Where each photograph is: "3", or "4–5" for one across two pages, once per place it is used.
   const placed = new Map<number, string[]>();
-  const noOf = (p: Printed, i: number) => (notebook && p.entry != null ? p.entry + 1 : i + 1);
-  printed.forEach((p, i) => p.photos.forEach((pid) => { if (pid != null && p.layout !== 'right') placed.set(pid, [...(placed.get(pid) ?? []), p.layout === 'left' ? `${i + 1}–${i + 2}` : fixed && p.entry != null ? entryName(p.entry) : String(noOf(p, i))]); }));
-  const whereLabel = (at: string[]) => fixed ? at.join(', ') : `${Word}${at.length > 1 || at[0].includes('–') ? 's' : ''} ${at.join(', ')}`;
+  printed.forEach((p, i) => p.photos.forEach((pid) => { if (pid != null && p.layout !== 'right') placed.set(pid, [...(placed.get(pid) ?? []), p.layout === 'left' ? `${i + 1}–${i + 2}` : String(i + 1)]); }));
+  const whereLabel = (at: string[]) => `${Word}${at.length > 1 || at[0].includes('–') ? 's' : ''} ${at.join(', ')}`;
   const unplaced = z.candidates.filter((c) => !placed.has(c)).length;
   const emptySlots = printed.reduce((n, p) => n + (p.layout === 'right' ? 0 : p.photos.filter((x) => x == null).length), 0);
   const fullCarousel = carousel && printed.length >= MAX_SLIDES;
@@ -259,16 +229,16 @@ export function ZineEditor() {
     setPages(next); setSel(b.entry);
   };
   const choose = (photoId: number) => { if (!picking) return; put(picking, photoId); setPicking(null); };
-  const removeZine = async () => { if (!(await confirmAction(`Remove “${z.name}”?\n\nIts ${printed.length} ${word}s and layout can't be recovered. Your photographs stay in Frames.`, { danger: true, confirm: `Remove ${z.kind}` }))) return; try { await api(`/zines/${z.id}`, { method: 'DELETE' }); nav('/collections'); } catch (e) { flash((e as Error).message); } };
+  const removeZine = async () => { if (!(await confirmAction(`Remove “${z.name}”?\n\n${isSet ? 'The set' : `Its ${printed.length} ${word}s and layout`} can't be recovered. Your photographs stay in Frames.`, { danger: true, confirm: `Remove ${z.kind}` }))) return; try { await api(`/zines/${z.id}`, { method: 'DELETE' }); nav('/collections'); } catch (e) { flash((e as Error).message); } };
   const setStage = async (stage: CompositionStageName) => { try { const next = await api<Zine>(`/zines/${z.id}`, { method: 'PUT', body: { stage } }); setZ(next); if (stage === 'done') setSel(null); } catch (e) { flash((e as Error).message); } };
 
   const paper = `#${z.colour}`, dark = z.colour === '000000';
   const ratio = SIZES.find(([k]) => k === z.pageSize)?.[2] ?? 148 / 210;
   const m = z.margin, pad = `${m}%`;
   const selPage = !readOnly && sel != null ? z.pages[sel] ?? null : null;
-  const pageNos = (entry: number) => (notebook ? [entry + 1] : printed.flatMap((p, i) => (p.entry === entry ? [i + 1] : [])));
+  const pageNos = (entry: number) => printed.flatMap((p, i) => (p.entry === entry ? [i + 1] : []));
   const nos = sel != null ? pageNos(sel) : [];
-  const selTitle = fixed && sel != null ? entryName(sel) : nos.length > 1 ? `${Word}s ${nos[0]}–${nos[nos.length - 1]}` : `${Word} ${nos[0] ?? ''}`;
+  const selTitle = nos.length > 1 ? `${Word}s ${nos[0]}–${nos[nos.length - 1]}` : `${Word} ${nos[0] ?? ''}`;
   const emptyRing = dark ? 'inset 0 0 0 1px rgba(255,255,255,.28)' : 'inset 0 0 0 1px #c9c6bf', emptyFg = dark ? 'rgba(255,255,255,.55)' : '#8f8c86';
 
   const slot = (entry: number | null, i: number, photoId: number | null, style: CSSProperties, img?: (src: string) => ReactNode) => (
@@ -286,7 +256,7 @@ export function ZineEditor() {
 
   // Text sits on a page (on a spread, on its left page). Over a photo it gets a band of the paper colour so it stays readable.
   const textOverlay = (p: Printed) => {
-    if (!(zine || (calendar && p.entry === 0) || cardKind) || p.entry == null || p.layout === 'right' || postcardBack(p.entry)) return null;
+    if (!zine || p.entry == null || p.layout === 'right') return null;
     const src = z.pages[p.entry], t = src?.text;
     if (!t?.on || !t.body.trim()) return null;
     const isSerif = t.font !== 'mono', onPhoto = src.photos.some((x) => x != null);
@@ -301,19 +271,7 @@ export function ZineEditor() {
     const on = !readOnly && p.entry != null && p.entry === sel;
     let body: ReactNode = null, dir: CSSProperties['flexDirection'] = 'row', wrap: CSSProperties['flexWrap'] = 'nowrap', padding = pad;
     if (p.layout === 'one') body = slot(p.entry, 0, p.photos[0], { flex: 1 });
-    // A notebook's photo page turns a landscape photograph a quarter clockwise to fill the portrait page, as the PDF does.
-    if (p.layout === 'photo') { const pid = p.photos[0], turn = pid != null && (ars[pid] ?? 0) > 1; body = slot(p.entry, 0, pid, { flex: 1, containerType: 'size' }, (src) => <img src={src} alt="" onLoad={(e) => { const im = e.currentTarget; if (pid != null && !ars[pid] && im.naturalHeight) setArs((a) => ({ ...a, [pid]: im.naturalWidth / im.naturalHeight })); }} style={{ position: 'absolute', top: '50%', left: '50%', width: turn ? '100cqh' : '100%', height: turn ? '100cqw' : '100%', transform: `translate(-50%,-50%)${turn ? ' rotate(90deg)' : ''}`, objectFit: 'contain', maxWidth: 'none', display: 'block' }} />); }
-    if (p.layout === 'note' && p.entry != null && z.pages[p.entry]?.text?.on !== false) {
-      // As the PDF draws it (server/src/zine.ts noteLayer): the number big at the top left, the note small at the bottom left.
-      const t = z.pages[p.entry]?.text, isSerif = t?.font !== 'mono';
-      body = (
-        <div aria-hidden style={{ position: 'absolute', inset: 0, padding: '10%', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', color: dark ? '#fff' : '#1a1a1a', pointerEvents: 'none' }}>
-          <span style={{ font: `700 13cqw/1 ${mono}`, letterSpacing: '.08em' }}>{String(p.entry + 1).padStart(2, '0')}</span>
-          <span style={{ fontFamily: isSerif ? serif : mono, fontSize: isSerif ? '5cqw' : '3.6cqw', lineHeight: 1.3, textTransform: isSerif ? 'none' : 'uppercase', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{t?.body ?? ''}</span>
-        </div>
-      );
-    }
-    if (p.layout === 'two') { dir = stackPair(ars[p.photos[0] ?? -1] ?? 1, ars[p.photos[1] ?? -1] ?? 1, calendar && p.entry ? ratio / CALENDAR_PHOTO : ratio, m) ? 'column' : 'row'; body = [0, 1].map((k) => slot(p.entry, k, p.photos[k], { flex: 1 })); }
+    if (p.layout === 'two') { dir = stackPair(ars[p.photos[0] ?? -1] ?? 1, ars[p.photos[1] ?? -1] ?? 1, ratio, m) ? 'column' : 'row'; body = [0, 1].map((k) => slot(p.entry, k, p.photos[k], { flex: 1 })); }
     if (p.layout === 'three') {
       wrap = 'wrap';
       const top = (p.entry != null && z.pages[p.entry]?.arrange) === 'landscape-top';
@@ -326,37 +284,17 @@ export function ZineEditor() {
       padding = L ? `${m}% 0 ${m}% ${m}%` : `${m}% ${m}% ${m}% 0`;
       body = slot(p.entry, 0, p.photos[0], { flex: 1, ...(p.photos[0] ? {} : L ? {} : { boxShadow: 'none' }) }, (src) => <img src={src} alt="" style={{ position: 'absolute', top: 0, height: '100%', width: '200%', left: L ? 0 : '-100%', objectFit: 'cover', maxWidth: 'none' }} />);
     }
-    // A postcard's back, as the PDF draws it (server/src/zine.ts renderPostcardBack): the message on the left, the address on the right.
-    if (postcardBack(p.entry)) {
-      const t = p.entry != null ? z.pages[p.entry]?.text : undefined, ink = dark ? '#fff' : '#1a1a1a', isSerif = t?.font !== 'mono';
-      padding = '0';
-      body = (
-        <div aria-hidden style={{ position: 'absolute', inset: 0, color: ink, pointerEvents: 'none' }}>
-          {t?.on && t.body.trim() && <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '50%', padding: '6% 4%', boxSizing: 'border-box', display: 'flex', alignItems: 'center', flexDirection: 'column', justifyContent: t.pos === 'top' ? 'flex-start' : t.pos === 'middle' ? 'center' : 'flex-end' }}><span style={{ fontFamily: isSerif ? serif : mono, fontSize: isSerif ? '2.9cqw' : '1.3cqw', lineHeight: 1.3, textTransform: isSerif ? 'none' : 'uppercase', textAlign: 'center', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{t.body}</span></div>}
-          <i style={{ position: 'absolute', left: '50%', top: '6%', bottom: '6%', borderLeft: '1px solid', opacity: 0.35 }} />
-          <i style={{ position: 'absolute', right: '6%', top: '6%', width: '13%', aspectRatio: '1 / 1.2', border: '1px dashed', opacity: 0.45 }} />
-          {[0, 1, 2, 3].map((k) => <i key={k} style={{ position: 'absolute', left: '53.6%', right: '6%', top: `${46 + k * 13.9}%`, borderTop: '1px solid', opacity: 0.35 }} />)}
-        </div>
-      );
-    }
     const n = i + 1;
-    let label = p.layout === 'left' ? `${n}–${n + 1}` : p.layout === 'right' || p.layout === 'note' ? '' : String(noOf(p, i));
+    let label = p.layout === 'left' ? `${n}–${n + 1}` : p.layout === 'right' ? '' : String(n);
     if (zine && n === 1) label = '1 · Cover';
     if (zine && n === printed.length) label = `${n} · Back`;
     if (p.entry == null) label = `${n} · blank`;
-    if (fixed && p.entry != null) label = entryName(p.entry);
-    // A calendar month: its photographs in the top of the page, its dates below, as the PDF draws them.
-    const month = calendar && p.entry != null && p.entry > 0 ? monthOf(start, p.entry) : null;
-    const frame = (inner: ReactNode) => (month ? <>
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: `${CALENDAR_PHOTO * 100}%`, padding, boxSizing: 'border-box', display: 'flex', flexDirection: dir, flexWrap: wrap, gap: pad }}>{inner}</div>
-      <MonthGrid {...month} weekStart={weekStart} ink={dark ? '#fff' : '#1a1a1a'} inset={Math.max(m, 6)} />
-    </> : inner);
     return { label, on, node: (
-      <div role={p.entry == null ? undefined : 'button'} tabIndex={p.entry == null || readOnly ? undefined : 0} aria-label={p.entry == null ? `${Word} ${n}, blank` : notebook ? `${Word} ${noOf(p, i)}, ${p.layout === 'note' ? 'note' : 'photo'}` : `${Word} ${n}`} aria-pressed={p.entry == null ? undefined : on}
+      <div role={p.entry == null ? undefined : 'button'} tabIndex={p.entry == null || readOnly ? undefined : 0} aria-label={p.entry == null ? `${Word} ${n}, blank` : `${Word} ${n}`} aria-pressed={p.entry == null ? undefined : on}
         onClick={(e) => { e.stopPropagation(); if (p.entry != null && !readOnly) setSel(p.entry); }}
         onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && p.entry != null && !readOnly) { e.preventDefault(); setSel(p.entry); } }}
-        style={{ position: 'relative', containerType: 'inline-size', aspectRatio: String(ratio), background: paper, padding: month ? 0 : padding, boxSizing: 'border-box', display: 'flex', flexDirection: dir, flexWrap: wrap, gap: pad, boxShadow: carousel ? '0 0 0 1px var(--outline)' : '0 0 0 1px var(--hair)', outline: on ? '2px solid var(--text)' : 'none', outlineOffset: 3, cursor: p.entry == null || readOnly ? 'default' : 'pointer' } as CSSProperties}>
-        {frame(body)}
+        style={{ position: 'relative', containerType: 'inline-size', aspectRatio: String(ratio), background: paper, padding, boxSizing: 'border-box', display: 'flex', flexDirection: dir, flexWrap: wrap, gap: pad, boxShadow: carousel ? '0 0 0 1px var(--outline)' : '0 0 0 1px var(--hair)', outline: on ? '2px solid var(--text)' : 'none', outlineOffset: 3, cursor: p.entry == null || readOnly ? 'default' : 'pointer' } as CSSProperties}>
+        {body}
         {textOverlay(p)}
       </div>
     ) };
@@ -375,33 +313,6 @@ export function ZineEditor() {
   const zineGrid = (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr)) 40px repeat(2,minmax(0,1fr))', gap: '44px 0', width: '100%', maxWidth: 760, margin: '0 auto' }}>
       {printed.map((p, i) => { const k = i + 1, ci = k % 4; return cell(p, i, { gridColumn: String([1, 2, 4, 5][ci]), gridRow: String(Math.floor(k / 4) + 1) }, ci % 2 ? 'right' : 'left'); })}
-    </div>
-  );
-  // Notebook: one entry a row, the note page on the left and the photograph on the right, as the open notebook shows them.
-  const notebookGrid = (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: '44px 0', width: '100%', maxWidth: phone ? 520 : 600, margin: '0 auto' }}>
-      {printed.map((p, i) => cell(p, i, {}, p.layout === 'note' ? 'left' : 'right'))}
-    </div>
-  );
-  // Calendar: the cover, then the months, four a row like a wall planner.
-  const calendarGrid = (
-    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${phone ? 2 : 4},minmax(0,1fr))`, gap: '36px 24px', width: '100%', maxWidth: 860, margin: '0 auto' }}>
-      {printed.map((p, i) => cell(p, i, {}, 'left'))}
-    </div>
-  );
-  // Card: a postcard's front and back side by side; a folded card as its two printed sheets, the outside (back, front) and the inside.
-  const cardGrid = folded ? (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 36, width: '100%', maxWidth: 640, margin: '0 auto' }}>
-      {[['Outside', [3, 0]], ['Inside', [1, 2]]].map(([name, at]) => (
-        <div key={name as string} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <span style={eyebrow}>{name as string}</span>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))' }}>{(at as number[]).map((k, j) => printed[k] && cell(printed[k], k, {}, j ? 'right' : 'left'))}</div>
-        </div>
-      ))}
-    </div>
-  ) : (
-    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${phone ? 1 : 2},minmax(0,1fr))`, gap: '36px 24px', width: '100%', maxWidth: 900, margin: 'auto' }}>
-      {printed.map((p, i) => cell(p, i, {}, 'left'))}
     </div>
   );
   // Carousel: every slide in one row. Touch swipes it natively; a mouse drags it, except on a photo, where dragging swaps photos.
@@ -434,31 +345,26 @@ export function ZineEditor() {
       <span className="mono" style={{ fontSize: 11.5, textAlign: 'right', color: 'var(--text)' }}>{m}%</span>
     </label>
   );
-  const settingsNote = carousel ? `Download saves a zip of JPEGs, 1080 px wide, in order. A carousel holds ${MAX_SLIDES} slides.`
-    : notebook ? 'Download saves the original of each photograph, numbered in page order. The files are not changed.'
-    : calendar ? `The PDF has thirteen ${sizeLabel(z.pageSize)} pages at 300 dpi: the cover, then a month a page. Print one side, then bind or hang it at the top.`
-    : folded ? 'The PDF is two sheets: the outside (back and front) and the inside. Print them on both sides of one sheet of card, flipping on the short edge, then fold it in half.'
-    : cardKind ? 'The PDF has two pages, the front and the back. Print them on both sides of one sheet of card.'
+  const settingsNote = isSet ? 'Download saves the original of each photo, numbered in this order, to make the artwork in another app. The files are not changed.'
+    : carousel ? `Download saves a zip of JPEGs, 1080 px wide, in order. A carousel holds ${MAX_SLIDES} slides.`
     : isSheet(z.pageSize) ? `The PDF is one ${z.pageSize === 'a3-fold' ? 'A3' : 'A4'} sheet with the 8 pages placed for folding. Spreads keep the outer margin, so home printers won’t clip them.`
     : 'The PDF has one page per page, at 300 dpi, in reading order. Print it as a booklet from your PDF viewer.';
 
   const layoutNote = !selPage ? '' : fullCarousel && selPage.layout !== 'spread' ? `Full at ${MAX_SLIDES} slides. Remove a slide to make room for one across two.`
     : selPage.layout === 'spread' ? (carousel ? 'Runs across both slides as you swipe. The border stays on the outside edges; only the join is open.' : 'Fills both facing pages. The outer margin stays so it prints safely; only the fold is borderless.')
     : selPage.layout === 'two' ? 'Portraits sit side by side; landscapes stack.' : selPage.layout === 'three' ? 'Two portraits and one landscape. Choose which goes on top.' : selPage.layout === 'blank' ? `An empty ${word}.` : '';
-  // A notebook page shows its number and note unless its facing page is set blank, so its text starts on.
-  const text = selPage?.text ?? (notebook ? { ...DEFAULT_TEXT, on: true } : DEFAULT_TEXT);
-  const noteOn = text.on;
+  const text = selPage?.text ?? DEFAULT_TEXT;
   const setText = (patch: Partial<PageText>, persist = true) => { if (sel == null || !selPage) return; const pages = z.pages.map((p, i) => (i === sel ? { ...p, text: { ...text, ...patch } } : p)); if (persist) setPages(pages); else setZ({ ...z, pages }); };
   const layoutName = (k: Layout) => (k === 'spread' && carousel ? 'Across two slides' : LAYOUTS.find(([x]) => x === k)![1]);
   const segBtn = (on: boolean, label: string, go: () => void, key: string) => <button key={key} type="button" className={on ? 'on' : ''} aria-pressed={on} onClick={go}>{label}</button>;
 
   const selectionPanel = selPage && sel != null && (
     <section aria-label={`Chosen ${word}`} style={{ display: 'flex', flexDirection: 'column', gap: 18, flex: 1 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}><h2 style={{ font: `400 24px/1 ${serif}`, margin: 0 }}>{selTitle}</h2><span style={{ fontSize: 12.5, color: 'var(--muted)' }}>{notebook ? 'Photo and note' : postcardBack(sel) ? 'Message and address' : zine && nos[0] === 1 ? 'Cover' : zine && nos[nos.length - 1] === printed.length ? 'Back cover' : layoutName(selPage.layout)}</span></div>
-      {!notebook && !postcardBack(sel) && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}><h2 style={{ font: `400 24px/1 ${serif}`, margin: 0 }}>{selTitle}</h2><span style={{ fontSize: 12.5, color: 'var(--muted)' }}>{zine && nos[0] === 1 ? 'Cover' : zine && nos[nos.length - 1] === printed.length ? 'Back cover' : layoutName(selPage.layout)}</span></div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <span style={eyebrow}>Layout</span>
         <div className="seg zine-seg" role="group" aria-label={`${Word} layout`} style={{ alignSelf: 'stretch' }}><SegSlider />
-          {LAYOUTS.filter(([k]) => !(fixed && k === 'spread')).map(([k]) => { const dis = k === 'spread' && fullCarousel && selPage.layout !== 'spread'; return <button key={k} type="button" className={selPage.layout === k ? 'on' : ''} aria-pressed={selPage.layout === k} disabled={dis} title={dis ? `A carousel holds ${MAX_SLIDES} slides. Remove one first.` : undefined} onClick={() => relayout(sel, k)}>{layoutName(k)}</button>; })}
+          {LAYOUTS.map(([k]) => { const dis = k === 'spread' && fullCarousel && selPage.layout !== 'spread'; return <button key={k} type="button" className={selPage.layout === k ? 'on' : ''} aria-pressed={selPage.layout === k} disabled={dis} title={dis ? `A carousel holds ${MAX_SLIDES} slides. Remove one first.` : undefined} onClick={() => relayout(sel, k)}>{layoutName(k)}</button>; })}
         </div>
         {selPage.layout === 'three' && (
           <div role="group" aria-label="Arrangement" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
@@ -469,7 +375,7 @@ export function ZineEditor() {
           </div>
         )}
         <span style={{ minHeight: 36, fontSize: 12.5, lineHeight: 1.45, color: 'var(--muted)', textWrap: 'pretty' } as CSSProperties}>{layoutNote}</span>
-      </div>}
+      </div>
       {selPage.photos.length > 0 && <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <span style={eyebrow}>Photos</span>
         {selPage.photos.map((photoId, i) => (
@@ -485,28 +391,16 @@ export function ZineEditor() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span style={{ color: 'var(--text2)', fontSize: 12.5 }}>Colour</span>{swatches}</div>
         {borderWidth('Width')}
       </div>
-      {notebook && (
+      {zine && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={eyebrow}>Facing page</span>
-            <div className="seg zine-seg compact" role="group" aria-label="Facing page"><SegSlider />{segBtn(noteOn, 'Number and note', () => setText({ on: true }), 'on')}{segBtn(!noteOn, 'Blank', () => setText({ on: false }), 'off')}</div>
-          </div>
-          {noteOn && <>
-            <textarea className="field-in" aria-label="Note" rows={3} maxLength={280} placeholder="A note about the photo" value={text.body} onChange={(e) => setText({ body: e.target.value }, false)} onBlur={(e) => setText({ body: e.target.value })} style={{ resize: 'vertical', fontSize: 13.5, lineHeight: 1.45 }} />
-            <div className="seg zine-seg compact" role="group" aria-label="Note style" style={{ alignSelf: 'flex-start' }}><SegSlider />{(['serif', 'mono'] as const).map((k) => segBtn(text.font === k, cap(k), () => setText({ font: k }), k))}</div>
-          </>}
-        </div>
-      )}
-      {(zine || (calendar && sel === 0) || cardKind) && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={eyebrow}>{postcardBack(sel) ? 'Message' : 'Text'}</span>
+            <span style={eyebrow}>Text</span>
             <button type="button" role="switch" aria-checked={text.on} aria-label="Text on this page" onClick={() => setText({ on: !text.on })} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text2)' }}>{text.on ? 'On' : 'Off'}
               <span style={{ width: 34, height: 20, borderRadius: 999, padding: 2, boxSizing: 'border-box', background: text.on ? 'var(--btn-bg)' : 'var(--bg)', display: 'flex', justifyContent: text.on ? 'flex-end' : 'flex-start', boxShadow: 'inset 0 0 0 1px var(--outline)' }}><i style={{ width: 16, height: 16, borderRadius: '50%', background: text.on ? 'var(--btn-fg)' : 'var(--text2)' }} /></span>
             </button>
           </div>
           {text.on && <>
-            <textarea className="field-in" aria-label="Page text" rows={2} maxLength={280} placeholder={postcardBack(sel) ? 'Write your message' : 'Add a title or caption'} value={text.body} onChange={(e) => setText({ body: e.target.value }, false)} onBlur={(e) => setText({ body: e.target.value })} style={{ resize: 'vertical', fontSize: 13.5, lineHeight: 1.45 }} />
+            <textarea className="field-in" aria-label="Page text" rows={2} maxLength={280} placeholder="Add a title or caption" value={text.body} onChange={(e) => setText({ body: e.target.value }, false)} onBlur={(e) => setText({ body: e.target.value })} style={{ resize: 'vertical', fontSize: 13.5, lineHeight: 1.45 }} />
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <div className="seg zine-seg compact" role="group" aria-label="Text position"><SegSlider />{(['top', 'middle', 'bottom'] as const).map((k) => segBtn(text.pos === k, cap(k), () => setText({ pos: k }), k))}</div>
               <div className="seg zine-seg compact" role="group" aria-label="Text style"><SegSlider />{(['serif', 'mono'] as const).map((k) => segBtn(text.font === k, cap(k), () => setText({ font: k }), k))}</div>
@@ -514,13 +408,13 @@ export function ZineEditor() {
           </>}
         </div>
       )}
-      {!cardKind && !(calendar && sel === 0) && <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span style={eyebrow}>Order</span>
-        <div style={{ display: 'flex', gap: 8 }}><button className="btn outline" style={pill} disabled={sel === (calendar ? 1 : 0)} onClick={() => move(sel, -1)}>← Earlier</button><button className="btn outline" style={pill} disabled={sel === z.pages.length - 1} onClick={() => move(sel, 1)}>Later →</button></div>
-      </div>}
+        <div style={{ display: 'flex', gap: 8 }}><button className="btn outline" style={pill} disabled={sel === 0} onClick={() => move(sel, -1)}>← Earlier</button><button className="btn outline" style={pill} disabled={sel === z.pages.length - 1} onClick={() => move(sel, 1)}>Later →</button></div>
+      </div>
       <div style={{ marginTop: 'auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, borderTop: '1px solid var(--hair)', paddingTop: 14, fontSize: 12.5 }}>
         <button type="button" onClick={() => setSel(null)} style={{ color: 'var(--text2)' }}>{What} settings</button>
-        {!fixed && <button type="button" onClick={() => removePage(sel, selTitle)} style={{ color: 'var(--danger)', display: 'inline-flex', alignItems: 'center', gap: 6 }}><WarningIcon />Remove this {word}</button>}
+        <button type="button" onClick={() => removePage(sel, selTitle)} style={{ color: 'var(--danger)', display: 'inline-flex', alignItems: 'center', gap: 6 }}><WarningIcon />Remove this {word}</button>
       </div>
     </section>
   );
@@ -535,20 +429,11 @@ export function ZineEditor() {
     <section aria-label="Settings" style={{ display: 'flex', flexDirection: 'column', gap: 18, flex: 1 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}><h2 style={{ font: `400 24px/1 ${serif}`, margin: 0 }}>{What}</h2><span style={{ fontSize: 12.5, color: 'var(--muted)' }}>Choose a {word} to edit it</span></div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <span style={eyebrow}>{carousel ? 'Slide shape' : notebook || calendar ? 'Paper' : cardKind ? 'Card' : 'Print on'}</span>
-        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cardKind ? 4 : 3},minmax(0,1fr))`, gap: 8 }}>
-          {calendar ? CALENDAR_SIZES.map(([k, l, sub]) => card(z.pageSize === k, l, sub, SIZES.find(([s]) => s === k)![2], () => save({ pageSize: k }), k))
-            : cardKind ? CARD_SIZES.map(([k, l, sub]) => card(z.pageSize === k, l, sub, SIZES.find(([s]) => s === k)![2], () => { if (k !== z.pageSize) { save({ pageSize: k, pages: cardPages(z.pages, isFolded(k)) }); setSel(null); } }, k))
-            : carousel ? SHAPES.map(([k, sub]) => card(z.pageSize === k, k, sub, SIZES.find(([s]) => s === k)![2], () => save({ pageSize: k }), k))
-            : notebook ? NOTEBOOK_SIZES.map(([k, l, sub]) => card(z.pageSize === k, l, sub, SIZES.find(([s]) => s === k)![2], () => save({ pageSize: k }), k))
+        <span style={eyebrow}>{carousel ? 'Slide shape' : 'Print on'}</span>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8 }}>
+          {carousel ? SHAPES.map(([k, sub]) => card(z.pageSize === k, k, sub, SIZES.find(([s]) => s === k)![2], () => save({ pageSize: k }), k))
             : SHEETS.map(([k, l, sub]) => card(z.pageSize === k, l, sub, 1 / 1.414, () => void setSheet(k), k))}
         </div>
-        {calendar && <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text2)', fontSize: 12.5 }}>Starts
-            <input type="month" className="field-in" aria-label="First month" value={start} min="1970-01" max="2199-12" onChange={(e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) save({ options: { start: e.target.value } }); }} style={{ fontSize: 13, height: 32 }} />
-          </label>
-          <div className="seg zine-seg compact" role="group" aria-label="Weeks start on"><SegSlider />{segBtn(weekStart === 'mon', 'Monday', () => save({ options: { weekStart: 'mon' } }), 'mon')}{segBtn(weekStart === 'sun', 'Sunday', () => save({ options: { weekStart: 'sun' } }), 'sun')}</div>
-        </div>}
         {zine && !isSheet(z.pageSize) && <div className="seg" role="group" aria-label="Number of pages"><SegSlider />{PAGE_COUNTS.map((n) => segBtn(z.pageCount === n, `${n} pages`, () => void setCount(n), String(n)))}</div>}
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span style={{ color: 'var(--text2)', fontSize: 13.5 }}>Border colour</span>{swatches}</div>
@@ -574,16 +459,45 @@ export function ZineEditor() {
   const donePanel = (
     <section aria-label="Done" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <h2 style={{ font: `400 24px/1 ${serif}`, margin: 0 }}>Done · Read-only</h2>
-      <p style={{ color: 'var(--muted)', fontSize: 13.5, lineHeight: 1.6, margin: 0 }}>{emptySlots ? `${emptySlots} empty ${emptySlots > 1 ? 'slots' : 'slot'} will print blank. ` : ''}{carousel ? 'Download the slides, or send them to Buffer to post on Instagram.' : notebook ? 'Download the originals to print them.' : isSheet(z.pageSize) ? 'Download the PDF and print it on one sheet.' : 'Download the PDF and print it.'}<br /><br />Choose Progress or Review above to make changes.</p>
-      {notebook ? <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={!placed.size || DEMO} title={DEMO ? 'Downloads are made by a Frames server, so the demo cannot make one.' : undefined} onClick={() => void downloadOriginals(z.pages.flatMap((p) => p.photos.slice(0, 1)).filter((x): x is number => x != null))}>Download originals</button> :
+      <p style={{ color: 'var(--muted)', fontSize: 13.5, lineHeight: 1.6, margin: 0 }}>{emptySlots ? `${emptySlots} empty ${emptySlots > 1 ? 'slots' : 'slot'} will print blank. ` : ''}{carousel ? 'Download the slides, or send them to Buffer to post on Instagram.' : isSet ? 'Download the originals to make the artwork in another app.' : isSheet(z.pageSize) ? 'Download the PDF and print it on one sheet.' : 'Download the PDF and print it.'}<br /><br />Choose Progress or Review above to make changes.</p>
+      {isSet ? <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={!z.candidates.length || DEMO} title={DEMO ? 'Downloads are made by a Frames server, so the demo cannot make one.' : undefined} onClick={() => void downloadOriginals(z.candidates)}>Download originals</button> :
       <a className="btn primary" style={{ alignSelf: 'flex-start' }} href={z.pages.length && !DEMO ? `/api/zines/${z.id}/${carousel ? 'zip' : 'pdf'}` : undefined} aria-disabled={!z.pages.length || DEMO} title={DEMO ? 'Downloads are made by a Frames server, so the demo cannot make one.' : undefined} download>{carousel ? 'Download slides' : 'Download PDF'}</a>}
       {carousel && <button type="button" className="btn outline" style={{ alignSelf: 'flex-start' }} disabled={!z.pages.length || DEMO} title={DEMO ? 'Buffer posts are sent by a Frames server, so the demo cannot send one.' : undefined} onClick={() => setBuffer(true)}>Post to Buffer…</button>}
       <span style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>{settingsNote}</span>
     </section>
   );
 
-  const meta = fixed ? `${sizeLabel(z.pageSize)} · ${cardKind ? (folded ? 'Folded card' : 'Postcard') : 'Calendar'}` : carousel ? `${printed.length} slides · ${z.pageSize} · Instagram carousel` : `${printed.length} pages · ${sizeLabel(z.pageSize)} · ${What}`;
-  const count = calendar ? `Cover and 12 months · ${entryName(1)} to ${entryName(12)}` : cardKind ? (folded ? 'Front, inside and back · folds in half' : 'Front and back') : notebook ? `${z.pages.length} photo${z.pages.length === 1 ? '' : 's'} · ${printed.length} pages` : zine ? `${printed.length} pages${isSheet(z.pageSize) ? ` · folds from one ${sizeLabel(z.pageSize)}` : ''}` : `${printed.length} of ${MAX_SLIDES} slides · ${z.pageSize}`;
+  const setPanel = (
+    <section aria-label="Settings" style={{ display: 'flex', flexDirection: 'column', gap: 18, flex: 1 }}>
+      <h2 style={{ font: `400 24px/1 ${serif}`, margin: 0 }}>{What}</h2>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <span style={eyebrow}>Photos</span>
+        <div className="seg zine-seg compact" role="group" aria-label="Orientation" style={{ alignSelf: 'flex-start' }}><SegSlider />{(['portrait', 'landscape', 'mixed'] as const).map((k) => segBtn((z.orientation ?? 'mixed') === k, cap(k), () => save({ orientation: k }), k))}</div>
+        <span style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>{z.orientation && z.orientation !== 'mixed' ? `Add photos offers only ${z.orientation} photos. Any that are not are marked.` : 'Portrait and landscape photos both fit.'}</span>
+      </div>
+      <span style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>{settingsNote}</span>
+      <button className="btn outline" style={{ ...pill, alignSelf: 'flex-start' }} onClick={() => setAdding(true)}>Add photos…</button>
+      <span style={{ marginTop: 'auto', fontSize: 12.5, color: 'var(--faint)', borderTop: '1px solid var(--hair)', paddingTop: 14 }}>Download is in the Done panel. Remove with the bin by the name.</span>
+    </section>
+  );
+  // The set's photos on the wall, numbered as they download.
+  const setGrid = (
+    <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${phone ? 120 : 160}px, 1fr))`, gap: 20, width: '100%' }}>
+      {z.candidates.map((cid, i) => (
+        <div key={cid} style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+          <img src={imgUrl(cid, 'thumb')} alt="" onLoad={(e) => { const im = e.currentTarget; if (!ars[cid] && im.naturalHeight) setArs((a) => ({ ...a, [cid]: im.naturalWidth / im.naturalHeight })); }} style={{ width: '100%', aspectRatio: '1', objectFit: 'contain', display: 'block' }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+            <span className="mono" style={{ flex: 1, fontSize: 11, color: 'var(--text2)' }}>{String(i + 1).padStart(2, '0')}</span>
+            {ars[cid] && !fitsOrientation(ars[cid], z.orientation) && <span title={`This set is ${z.orientation}`} style={{ padding: '1px 8px', borderRadius: 999, background: 'var(--chip)', color: 'var(--text)', fontSize: 11.5 }}>{ars[cid] > 1 ? 'Landscape' : 'Portrait'}</span>}
+            {!readOnly && <button type="button" onClick={(e) => { e.stopPropagation(); removeCandidate(cid); }} style={{ color: 'var(--muted)', fontSize: 12 }} aria-label={`Remove photo ${i + 1} from the set`}>Remove</button>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  const meta = isSet ? `${z.candidates.length} photo${z.candidates.length === 1 ? '' : 's'} · Image set` : carousel ? `${printed.length} slides · ${z.pageSize} · Instagram carousel` : `${printed.length} pages · ${sizeLabel(z.pageSize)} · ${What}`;
+  const count = zine ? `${printed.length} pages${isSheet(z.pageSize) ? ` · folds from one ${sizeLabel(z.pageSize)}` : ''}` : `${printed.length} of ${MAX_SLIDES} slides · ${z.pageSize}`;
 
   return (
     <div className="page-shell">
@@ -611,22 +525,22 @@ export function ZineEditor() {
           </div>
           <div style={{ position: 'absolute', top: 14, right: 14, display: 'flex', gap: 8 }}>
             {!readOnly && carousel && printed.length < MAX_SLIDES && <WallButton onClick={(e) => { e.stopPropagation(); addSlide(); }}>+ Slide</WallButton>}
-            {!readOnly && notebook && z.pages.length < MAX_PAGES && <WallButton onClick={(e) => { e.stopPropagation(); addSlide(); }}>+ Page</WallButton>}
-            <WallButton disabled={readOnly || !unplaced} title={readOnly ? 'Done · read-only' : unplaced ? `Place ${unplaced} candidate${unplaced > 1 ? 's' : ''} in the empty slots, in order` : 'Every candidate is placed'} onClick={(e) => { e.stopPropagation(); fill(); }}>Fill in order</WallButton>
+            {!readOnly && isSet && <WallButton onClick={(e) => { e.stopPropagation(); setAdding(true); }}>+ Photos</WallButton>}
+            {!isSet && <WallButton disabled={readOnly || !unplaced} title={readOnly ? 'Done · read-only' : unplaced ? `Place ${unplaced} candidate${unplaced > 1 ? 's' : ''} in the empty slots, in order` : 'Every candidate is placed'} onClick={(e) => { e.stopPropagation(); fill(); }}>Fill in order</WallButton>}
           </div>
-          {!z.pages.length ? <p className="muted" style={{ textAlign: 'center' }}>No {word}s yet. Add one, or use Fill in order.</p> : carousel ? carouselRow : notebook ? notebookGrid : calendar ? calendarGrid : cardKind ? cardGrid : zineGrid}
+          {isSet ? (z.candidates.length ? setGrid : <p className="muted" style={{ textAlign: 'center' }}>No photos yet. Add some with + Photos.</p>) : !z.pages.length ? <p className="muted" style={{ textAlign: 'center' }}>No {word}s yet. Add one, or use Fill in order.</p> : carousel ? carouselRow : zineGrid}
           {/* On a phone the hint wraps, so it sits below the pages instead of over them. */}
           <div style={phone ? { marginTop: 'auto', paddingTop: 28, display: 'flex', alignItems: 'flex-end', gap: 12 } : { position: 'absolute', left: 14, right: 16, bottom: 14, display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span style={{ flex: 1, fontSize: 12, color: 'var(--text2)' }}>{readOnly ? 'Done · read-only' : `Click a ${word} to edit it · drag a photo onto another to swap${carousel ? ' · drag the row to scroll' : ''}`}</span>
-            <span className="mono" style={{ fontSize: 11.5, color: 'var(--text2)' }}>{count}</span>
+            <span style={{ flex: 1, fontSize: 12, color: 'var(--text2)' }}>{readOnly ? 'Done · read-only' : isSet ? 'Photos download in this order' : `Click a ${word} to edit it · drag a photo onto another to swap${carousel ? ' · drag the row to scroll' : ''}`}</span>
+            <span className="mono" style={{ fontSize: 11.5, color: 'var(--text2)' }}>{isSet ? meta : count}</span>
           </div>
         </div>
         <aside className="zine-panel" style={{ background: 'var(--surface)', borderRadius: 8, padding: 20, display: 'flex', flexDirection: 'column', gap: 18, fontSize: 13.5, order: phone ? -1 : 0 }}>
-          {readOnly ? donePanel : selectionPanel || settingsPanel}
+          {readOnly ? donePanel : isSet ? setPanel : selectionPanel || settingsPanel}
         </aside>
       </div>
 
-      <section aria-label="Candidates" style={{ paddingTop: 20, borderTop: '1px solid var(--hair)' }}>
+      {!isSet && <section aria-label="Candidates" style={{ paddingTop: 20, borderTop: '1px solid var(--hair)' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
           <h2 style={{ font: `400 26px/1 ${serif}`, margin: 0 }}>Candidates</h2>
           <span className="mono faint" style={{ fontSize: 11 }}>{z.candidates.length} · {placed.size} placed · {unplaced} not placed</span>
@@ -649,7 +563,7 @@ export function ZineEditor() {
             </div>
           ))}
         </div>
-      </section>
+      </section>}
 
       {toast && (
         <ToastSlot>
@@ -660,34 +574,17 @@ export function ZineEditor() {
         subtitle={`For ${word} ${pageNos(picking.entry)[0] ?? ''} · photos already on a ${word} are marked`}
         marks={new Map(z.candidates.flatMap((cid): [number, string][] => { const here = z.pages[picking.entry]?.photos[picking.slot] === cid; const at = placed.get(cid); return here ? [[cid, 'This one']] : at ? [[cid, `${carousel ? 'S' : 'P'} ${at.join(', ')}`]] : []; }))} />}
       {buffer && <BufferPost zineId={z.id} slides={printed.length} onClose={() => setBuffer(false)} onDone={(t) => { setBuffer(false); flash(t); }} />}
-      {adding && <PhotoPicker title="Add candidates" multiple onPick={(pid) => addCandidates([pid])} chosen={z.candidates} onClose={() => setAdding(false)} />}
+      {adding && <PhotoPicker title={isSet ? 'Add photos' : 'Add candidates'} keep={isSet ? (p) => fitsOrientation(p.w / Math.max(1, p.h), z.orientation) : undefined} multiple onPick={(pid) => addCandidates([pid])} chosen={z.candidates} onClose={() => setAdding(false)} />}
     </div>
   );
 }
 
 /** Choose a photograph: the zine's candidates first, then the library, with a search. With `multiple` it stays open, and ticks what is chosen. */
-/** A month's dates under a calendar page's photographs: its name and year, the days of the week, then six rows of dates (as server/src/zine.ts monthGrid). */
-function MonthGrid({ year, month, weekStart, ink, inset }: { year: number; month: number; weekStart: 'mon' | 'sun'; ink: string; inset: number }) {
-  const { offset, days } = monthCells(year, month, weekStart);
-  const names = weekStart === 'mon' ? ['M', 'T', 'W', 'T', 'F', 'S', 'S'] : ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-  return (
-    <div aria-hidden style={{ position: 'absolute', left: `${inset}%`, right: `${inset}%`, top: `calc(${CALENDAR_PHOTO * 100}% + ${inset * 0.4}cqw)`, bottom: `${inset}cqw`, color: ink, display: 'grid', gridTemplateRows: '20% 9% repeat(6,1fr)', pointerEvents: 'none' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}><span style={{ font: `400 6.5cqw/1 ${serif}` }}>{monthName(month)}</span><span style={{ font: `400 2.2cqw/1 ${mono}`, letterSpacing: '.08em' }}>{year}</span></div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', alignItems: 'center', font: `400 1.6cqw/1 ${mono}`, opacity: 0.6 }}>{names.map((d, k) => <span key={k} style={{ textAlign: 'right', paddingRight: '12%' }}>{d}</span>)}</div>
-      {Array.from({ length: 6 }, (_, r) => (
-        <div key={r} style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', borderTop: `1px solid color-mix(in srgb, ${ink} 22%, transparent)`, font: `400 2.6cqw/1.6 ${mono}` }}>
-          {Array.from({ length: 7 }, (_, c) => { const d = r * 7 + c - offset + 1; return <span key={c} style={{ textAlign: 'right', paddingRight: '12%' }}>{d >= 1 && d <= days ? d : ''}</span>; })}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function PhotoPicker({ onPick, onClose, candidates = [], title = 'Choose a photo', subtitle, marks, multiple = false, chosen = [] }: { onPick: (id: number) => void; onClose: () => void; candidates?: number[]; title?: string; subtitle?: string; marks?: Map<number, string>; multiple?: boolean; chosen?: number[] }) {
+function PhotoPicker({ onPick, onClose, candidates = [], title = 'Choose a photo', subtitle, marks, multiple = false, chosen = [], keep }: { onPick: (id: number) => void; onClose: () => void; candidates?: number[]; title?: string; subtitle?: string; marks?: Map<number, string>; multiple?: boolean; chosen?: number[]; keep?: (p: PhotoLite) => boolean }) {
   const [q, setQ] = useState(''), [settled, setSettled] = useState('');
   useEffect(() => { const t = window.setTimeout(() => setSettled(q.trim()), 250); return () => window.clearTimeout(t); }, [q]);
   const list = useApi<{ photos: PhotoLite[] }>(`/photos${settled ? `?query=${encodeURIComponent(settled)}` : ''}`);
-  const photos = list.data?.photos ?? [];
+  const photos = (list.data?.photos ?? []).filter((p) => !keep || keep(p));
   return (
     <Modal title={title} width={760} onClose={onClose}>
       {subtitle && <p style={{ margin: '-6px 0 14px', fontSize: 12.5, color: 'var(--muted)' }}>{subtitle}</p>}
