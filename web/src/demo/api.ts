@@ -218,7 +218,7 @@ function updateDemoCollection(path: string, body: unknown): Collection {
 type Pages = Zine['pages'];
 const zineOf = (z: Omit<Zine, 'printedCount' | 'coverId' | 'createdAt' | 'updatedAt'> & { createdAt?: string; updatedAt?: string }): Zine => ({
   ...z, createdAt: z.createdAt ?? now, updatedAt: z.updatedAt ?? now,
-  printedCount: printedPages(z.pages, z.pageCount, z.kind).length, coverId: z.pages.flatMap(p => p.photos).find(id => id != null) ?? null,
+  printedCount: printedPages(z.pages, z.pageCount, z.kind).length, coverId: z.pages.flatMap(p => p.photos).find(id => id != null) ?? (z.kind === 'set' ? z.candidates[0] ?? null : null),
 });
 const one = (id: number | null): Pages[number] => ({ layout: 'one', photos: [id] });
 let zines: Zine[] = [
@@ -253,18 +253,18 @@ function saveDemoZine(id: number, body: Record<string, unknown>): Zine {
   return saved;
 }
 function createDemoZine(body: Record<string, unknown>): Zine {
-  const kind = body.kind === 'carousel' || body.kind === 'notebook' || body.kind === 'calendar' || body.kind === 'card' ? body.kind : body.kind === undefined || body.kind === 'zine' ? 'zine' : zineError('Make a zine, a carousel, a notebook, a calendar or a card.');
+  const kind = body.kind === 'carousel' || body.kind === 'notebook' || body.kind === 'calendar' || body.kind === 'card' || body.kind === 'set' ? body.kind : body.kind === undefined || body.kind === 'zine' ? 'zine' : zineError('Make a zine, a carousel, a notebook, a calendar, a card or a set.');
   const photoIds = Array.isArray(body.photoIds) ? [...new Set(body.photoIds.filter((n): n is number => Number.isInteger(n) && n > 0))] : [];
   const carousel = kind === 'carousel', notebook = kind === 'notebook', stamp = new Date().toISOString();
   const now = new Date(), year = `${now.getMonth() >= 8 ? now.getFullYear() + 1 : now.getFullYear()}-01`;
   const z = zineOf({ id: Math.max(0, ...zines.map(x => x.id)) + 1, kind, colour: 'ffffff', name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 120) : `Untitled ${kind}`,
-    pageSize: carousel ? '4:5' : notebook ? 'a6' : kind === 'calendar' ? 'a4' : kind === 'card' ? 'postcard' : 'a3-fold', margin: carousel ? 5 : 6, pageCount: kind === 'zine' ? 8 : 0, stage: 'progress', candidates: photoIds,
+    pageSize: carousel ? '4:5' : notebook ? 'a6' : kind === 'calendar' ? 'a4' : kind === 'card' ? 'postcard' : kind === 'set' ? 'a5' : 'a3-fold', margin: carousel ? 5 : 6, pageCount: kind === 'zine' ? 8 : 0, stage: 'progress', candidates: photoIds,
     ...(kind === 'calendar' ? { options: { start: year } } : {}),
     // As the server starts them: a calendar's months take the photographs in order, its cover the thirteenth (or the first), with the year on it.
     pages: carousel || notebook ? photoIds.slice(0, carousel ? MAX_SLIDES : 100).map(one)
       : kind === 'calendar' ? [{ ...one(photoIds[12] ?? photoIds[0] ?? null), text: { on: true, body: year.slice(0, 4), pos: 'bottom', font: 'serif' } }, ...Array.from({ length: 12 }, (_, i) => one(photoIds[i] ?? null))]
       : kind === 'card' ? [one(photoIds[0] ?? null), { layout: 'blank', photos: [], text: { on: true, body: '', pos: 'middle', font: 'serif' } }]
-      : Array.from({ length: 8 }, () => one(null)), createdAt: stamp, updatedAt: stamp });
+      : kind === 'set' ? [] : Array.from({ length: 8 }, () => one(null)), createdAt: stamp, updatedAt: stamp });
   zines = [z, ...zines];
   return z;
 }

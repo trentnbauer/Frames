@@ -204,6 +204,15 @@ it('makes a notebook: each photograph on a right-hand page facing its number and
 });
 
 
+it('makes a set: only its photographs, in order, with no pages, PDF or slides', async () => {
+  const s = (await a.post('/api/zines', { kind: 'set', photoIds: [ids[1], ids[0]], name: 'For the print' })).body;
+  expect(s).toMatchObject({ kind: 'set', pages: [], candidates: [ids[1], ids[0]], printedCount: 0, coverId: ids[1] });
+  expect((await a.put(`/api/zines/${s.id}`, { pages: [{ layout: 'one', photos: [ids[0]] }] })).body.error).toMatch(/no pages/);
+  expect((await a.put(`/api/zines/${s.id}`, { candidates: [ids[0]] })).body).toMatchObject({ candidates: [ids[0]], coverId: ids[0] });
+  expect((await a.get(`/api/zines/${s.id}/pdf`)).status).toBe(404); // exported as the originals, from the web app
+  expect((await a.get(`/api/zines/${s.id}/zip`)).status).toBe(404);
+});
+
 const pdfPages = (b: Buffer) => { const t = b.toString('latin1'); return { n: (t.match(/\/Type \/Page /g) ?? []).length, box: /\/MediaBox \[([^\]]+)\]/.exec(t)![1] }; };
 
 it('works out a calendar\'s months, where each month starts, and its options', () => {

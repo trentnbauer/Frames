@@ -16,6 +16,7 @@ import { forgetBufferSlides } from './buffer.js';
  * A calendar is a cover and twelve months, each a page with its photographs above and the month's dates below.
  * A card is a postcard (a front, and a back with room for a message, the address and a stamp) or a folded greetings card (a front,
  * the inside left and right, and a back), told apart by its size. Both are printed from a PDF, a folded card on two sheets for duplex.
+ * A set is only a collection of photographs (its candidates, in order) with no pages, exported as the original files to make the artwork in another app.
  */
 export const LAYOUTS = { one: 1, two: 2, three: 3, spread: 1, blank: 0 } as const;
 export type Layout = keyof typeof LAYOUTS;
@@ -27,7 +28,7 @@ export const SIZES = {
   'a3-fold': [105, 148.5], 'a4-fold': [74.25, 105], a5: [148, 210], a6: [105, 148], square: [200, 200], '4:5': [91.44, 114.3], '3:4': [91.44, 121.92], '1:1': [91.44, 91.44], pocket: [90, 140],
   a4: [210, 297], a3: [297, 420], postcard: [148, 105], 'postcard-6x4': [152.4, 101.6], '5x7': [127, 177.8],
 } as const;
-export const KINDS = ['zine', 'carousel', 'notebook', 'calendar', 'card'] as const;
+export const KINDS = ['zine', 'carousel', 'notebook', 'calendar', 'card', 'set'] as const;
 export type Kind = (typeof KINDS)[number];
 /** The same three stages as a composition. Done is read-only: only the stage itself can change. */
 export const STAGES = ['progress', 'review', 'done'] as const;
@@ -35,9 +36,9 @@ export type Stage = (typeof STAGES)[number];
 const SHAPES = ['4:5', '3:4', '1:1'], NOTEBOOK_SIZES = ['pocket', 'a6', 'a5'], ZINE_SIZES = ['a3-fold', 'a4-fold', 'a5', 'a6', 'square'];
 const CALENDAR_SIZES = ['a4', 'a3'], POSTCARDS = ['postcard', 'postcard-6x4'], FOLDED = ['a6', '5x7'];
 /** The page sizes each kind takes: a zine's sheet (or the sizes of zines made before), a carousel's slide shape, a notebook's paper, a calendar's page, a card's face. */
-const SIZES_OF: Record<Kind, string[]> = { zine: ZINE_SIZES, carousel: SHAPES, notebook: NOTEBOOK_SIZES, calendar: CALENDAR_SIZES, card: [...POSTCARDS, ...FOLDED] };
+const SIZES_OF: Record<Kind, string[]> = { zine: ZINE_SIZES, carousel: SHAPES, notebook: NOTEBOOK_SIZES, calendar: CALENDAR_SIZES, card: [...POSTCARDS, ...FOLDED], set: ['a5'] };
 const sizeOk = (kind: Kind, size: string) => SIZES_OF[kind].includes(size);
-const sizeError = (kind: Kind) => ({ carousel: 'The slide shape must be 4:5, 3:4 or 1:1.', notebook: 'The paper must be pocket, a6 or a5.', calendar: 'A calendar is a4 or a3.', card: 'A card is postcard, postcard-6x4 (postcards), a6 or 5x7 (folded cards).', zine: 'Choose the sheet to print on: a3-fold or a4-fold.' })[kind];
+const sizeError = (kind: Kind) => ({ carousel: 'The slide shape must be 4:5, 3:4 or 1:1.', notebook: 'The paper must be pocket, a6 or a5.', calendar: 'A calendar is a4 or a3.', card: 'A card is postcard, postcard-6x4 (postcards), a6 or 5x7 (folded cards).', zine: 'Choose the sheet to print on: a3-fold or a4-fold.', set: 'A set has no page size.' })[kind];
 /** A card of this size is folded (front, inside left, inside right, back); otherwise it is a postcard (front and back). */
 export const isFolded = (size: string) => FOLDED.includes(size);
 /** How many pages a calendar or card always has: a cover and twelve months; a postcard's two sides; a folded card's four. */
@@ -327,7 +328,7 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
   const dto = (z: ZineRow) => {
     const pages = readPages(z.pages), ids = readIds(z.candidates);
     const live = ids.length ? new Set((db.prepare(`SELECT id FROM photos WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as { id: number }[]).map((r) => r.id)) : new Set<number>();
-    return { id: z.id, kind: z.kind, colour: z.colour, name: z.name, pageSize: z.page_size, margin: z.margin, pages, pageCount: z.page_count, options: readOptions(z.options), candidates: ids.filter((id) => live.has(id)), printedCount: printedPages(pages, z.page_count, z.kind).length, coverId: pages.flatMap((p) => p.photos).find((id) => id != null) ?? null, stage: z.stage ?? 'progress', createdAt: z.created_at, updatedAt: z.updated_at };
+    return { id: z.id, kind: z.kind, colour: z.colour, name: z.name, pageSize: z.page_size, margin: z.margin, pages, pageCount: z.page_count, options: readOptions(z.options), candidates: ids.filter((id) => live.has(id)), printedCount: printedPages(pages, z.page_count, z.kind).length, coverId: pages.flatMap((p) => p.photos).find((id) => id != null) ?? (z.kind === 'set' ? ids.find((id) => live.has(id)) ?? null : null), stage: z.stage ?? 'progress', createdAt: z.created_at, updatedAt: z.updated_at };
   };
   const get = (id: unknown) => db.prepare('SELECT * FROM zines WHERE id = ?').get(num(id)) as ZineRow | undefined;
   const name = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 120) : null);
@@ -336,11 +337,11 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
   app.post('/api/zines', async (req, rep) => {
     const b = (req.body ?? {}) as Row;
     const kind = b.kind === undefined ? 'zine' : b.kind;
-    if (!KINDS.includes(kind as Kind)) return rep.code(400).send({ error: 'Make a zine, a carousel, a notebook, a calendar or a card.' });
+    if (!KINDS.includes(kind as Kind)) return rep.code(400).send({ error: 'Make a zine, a carousel, a notebook, a calendar, a card or a set.' });
     const carousel = kind === 'carousel', notebook = kind === 'notebook';
     const count = kind !== 'zine' ? 0 : b.pageCount === undefined ? 8 : b.pageCount;
     if (kind === 'zine' && !PAGE_COUNTS.includes(count as 8)) return rep.code(400).send({ error: 'A zine has 8, 16 or 24 pages.' });
-    const size = b.pageSize === undefined ? ({ carousel: '4:5', notebook: 'a6', zine: 'a3-fold', calendar: 'a4', card: 'postcard' } as Record<Kind, string>)[kind as Kind] : b.pageSize;
+    const size = b.pageSize === undefined ? ({ carousel: '4:5', notebook: 'a6', zine: 'a3-fold', calendar: 'a4', card: 'postcard', set: 'a5' } as Record<Kind, string>)[kind as Kind] : b.pageSize;
     if (typeof size !== 'string' || !sizeOk(kind as Kind, size)) return rep.code(400).send({ error: sizeError(kind as Kind) });
     if (SHEETS[size as PageSize] && count !== 8) return rep.code(400).send({ error: 'A zine folded from one sheet has 8 pages.' });
     // The chosen photographs become candidates to lay out, as in a composition. A zine's pages start empty; a carousel starts with one
@@ -349,7 +350,7 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
     if (typeof opts === 'string') return rep.code(400).send({ error: opts });
     if (kind === 'calendar') opts.start ??= defaultStart();
     const ids = parseIds(b.photoIds) ?? [];
-    const pages = carousel || notebook ? ids.slice(0, carousel ? MAX_SLIDES : MAX_PAGES).map((id): ZinePage => ({ layout: 'one', photos: [id] })) : kind === 'zine' ? emptyPages(count as number) : startPages(kind as Kind, size, ids, opts.start ?? '');
+    const pages = carousel || notebook ? ids.slice(0, carousel ? MAX_SLIDES : MAX_PAGES).map((id): ZinePage => ({ layout: 'one', photos: [id] })) : kind === 'zine' ? emptyPages(count as number) : kind === 'set' ? [] : startPages(kind as Kind, size, ids, opts.start ?? '');
     const now = new Date().toISOString();
     const id = Number(db.prepare('INSERT INTO zines(kind, name, page_size, margin, pages, page_count, candidates, options, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(kind, name(b.name) ?? `Untitled ${kind}`, size, carousel ? 5 : 6, JSON.stringify(pages), count, JSON.stringify(ids), JSON.stringify(opts), now, now).lastInsertRowid);
     return rep.code(201).send(dto(get(id)!));
@@ -370,6 +371,7 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
     if (b.pages !== undefined) {
       const p = parsePages(b.pages);
       if (typeof p === 'string') return rep.code(400).send({ error: p });
+      if (z.kind === 'set' && p.length) return rep.code(400).send({ error: 'A set has no pages, only its photographs.' });
       if (z.kind === 'notebook' && p.some((x) => x.layout !== 'one')) return rep.code(400).send({ error: 'A notebook page holds one photograph.' });
       if ((z.kind === 'calendar' || z.kind === 'card') && p.some((x) => x.layout === 'spread')) return rep.code(400).send({ error: `A ${z.kind} has no spreads.` });
       set.pages = JSON.stringify(p);

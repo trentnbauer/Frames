@@ -20,7 +20,7 @@ export type PageText = { on: boolean; body: string; pos: 'top' | 'middle' | 'bot
 export type Arrange = 'portraits-top' | 'landscape-top';
 type ZinePage = { layout: Layout; photos: (number | null)[]; text?: PageText; arrange?: Arrange };
 type PageSize = 'a3-fold' | 'a4-fold' | 'a5' | 'a6' | 'square' | '4:5' | '3:4' | '1:1' | 'pocket' | 'a4' | 'a3' | 'postcard' | 'postcard-6x4' | '5x7';
-type Kind = 'zine' | 'carousel' | 'notebook' | 'calendar' | 'card';
+type Kind = 'zine' | 'carousel' | 'notebook' | 'calendar' | 'card' | 'set';
 /** A calendar's first month (YYYY-MM) and the day its weeks start on. */
 type ZineOptions = { start?: string; weekStart?: 'mon' | 'sun' };
 export type Zine = { id: number; kind: Kind; colour: string; name: string; pageSize: PageSize; margin: number; pages: ZinePage[]; pageCount: number; candidates: number[]; options?: ZineOptions; printedCount: number; coverId: number | null; stage: CompositionStageName; createdAt?: string; updatedAt: string };
@@ -133,12 +133,12 @@ export function ZineList({ heading, kind = 'zine', stage, find = '', order }: { 
   return (
     <section aria-label={`${cap(kind)}s`}>
       {heading && <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginBottom: 24 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flex: 1 }}>{heading}<span style={{ fontSize: 13, color: 'var(--muted)' }}>{carousel ? 'Instagram carousels of your photographs' : kind === 'notebook' ? 'A photograph a page, with a note facing it' : kind === 'calendar' ? 'A photograph for each month, printed as a wall calendar' : kind === 'card' ? 'Postcards and folded greetings cards' : 'Printable booklets of your photographs'}</span></div>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flex: 1 }}>{heading}<span style={{ fontSize: 13, color: 'var(--muted)' }}>{carousel ? 'Instagram carousels of your photographs' : kind === 'notebook' ? 'A photograph a page, with a note facing it' : kind === 'calendar' ? 'A photograph for each month, printed as a wall calendar' : kind === 'card' ? 'Postcards and folded greetings cards' : kind === 'set' ? 'Photos gathered to export and make the artwork in another app' : 'Printable booklets of your photographs'}</span></div>
         <button className="btn outline" onClick={() => void make()}>New {what}</button>
       </div>}
       {err && <p role="alert">{err}</p>}
       {list.error && <p role="alert">{list.error}</p>}
-      {ofKind?.length === 0 && <p className="muted" style={{ maxWidth: 520, lineHeight: 1.5 }}>No {what}s yet. Start one here, or select photographs in the Library, choose <b style={{ fontWeight: 500 }}>Add to composition…</b>, then <b style={{ fontWeight: 500 }}>{carousel ? 'Instagram carousel' : cap(kind)}</b>.</p>}
+      {ofKind?.length === 0 && <p className="muted" style={{ maxWidth: 520, lineHeight: 1.5 }}>No {what}s yet. Start one here, or select photographs in the Library, choose <b style={{ fontWeight: 500 }}>Add to composition…</b>, then <b style={{ fontWeight: 500 }}>{carousel ? 'Instagram carousel' : kind === 'set' ? 'Image set' : cap(kind)}</b>.</p>}
       {!!ofKind?.length && mine?.length === 0 && <p className="muted">No {what}s here. Try another stage or search.</p>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 24 }}>
         {mine?.map((z) => (
@@ -147,7 +147,7 @@ export function ZineList({ heading, kind = 'zine', stage, find = '', order }: { 
               {z.coverId != null && <img src={imgUrl(z.coverId, 'thumb')} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />}
             </span>
             <span style={{ font: `400 22px/1.1 ${serif}` }}>{z.name}</span>
-            <span className="mono faint" style={{ fontSize: 11 }}>{z.printedCount} {carousel ? 'slides' : 'pages'} · {sizeLabel(z.pageSize)}{z.stage && z.stage !== 'progress' ? ` · ${cap(z.stage)}` : ''}</span>
+            <span className="mono faint" style={{ fontSize: 11 }}>{z.kind === 'set' ? `${z.candidates.length} photos` : `${z.printedCount} ${carousel ? 'slides' : 'pages'} · ${sizeLabel(z.pageSize)}`}{z.stage && z.stage !== 'progress' ? ` · ${cap(z.stage)}` : ''}</span>
           </button>
         ))}
       </div>
@@ -187,7 +187,9 @@ export function ZineEditor() {
   // A carousel is laid out like a zine, slides for pages: no cover, no facing pages, at most 20, and a zip of JPEGs instead of a PDF.
   // A notebook is a page pair an entry: the photograph on the right, its number and note on the left. It is numbered by entry, as its pages are.
   const carousel = z.kind === 'carousel', notebook = z.kind === 'notebook', zine = z.kind === 'zine', word = carousel ? 'slide' : 'page', Word = carousel ? 'Slide' : 'Page';
-  const What = cap(z.kind);
+  // A set is only its photographs (the candidates, in order), shown on the wall and downloaded as the originals for another app.
+  const isSet = z.kind === 'set';
+  const What = isSet ? 'Image set' : cap(z.kind);
   // A calendar is a cover and twelve months, a card a postcard's two sides or a folded card's four: always those pages, named, not numbered.
   const calendar = z.kind === 'calendar', cardKind = z.kind === 'card', folded = cardKind && isFolded(z.pageSize), fixed = calendar || cardKind;
   const start = z.options?.start ?? `${new Date().getFullYear()}-01`, weekStart = z.options?.weekStart ?? 'mon';
@@ -259,7 +261,7 @@ export function ZineEditor() {
     setPages(next); setSel(b.entry);
   };
   const choose = (photoId: number) => { if (!picking) return; put(picking, photoId); setPicking(null); };
-  const removeZine = async () => { if (!(await confirmAction(`Remove “${z.name}”?\n\nIts ${printed.length} ${word}s and layout can't be recovered. Your photographs stay in Frames.`, { danger: true, confirm: `Remove ${z.kind}` }))) return; try { await api(`/zines/${z.id}`, { method: 'DELETE' }); nav('/collections'); } catch (e) { flash((e as Error).message); } };
+  const removeZine = async () => { if (!(await confirmAction(`Remove “${z.name}”?\n\n${isSet ? 'The set' : `Its ${printed.length} ${word}s and layout`} can't be recovered. Your photographs stay in Frames.`, { danger: true, confirm: `Remove ${z.kind}` }))) return; try { await api(`/zines/${z.id}`, { method: 'DELETE' }); nav('/collections'); } catch (e) { flash((e as Error).message); } };
   const setStage = async (stage: CompositionStageName) => { try { const next = await api<Zine>(`/zines/${z.id}`, { method: 'PUT', body: { stage } }); setZ(next); if (stage === 'done') setSel(null); } catch (e) { flash((e as Error).message); } };
 
   const paper = `#${z.colour}`, dark = z.colour === '000000';
@@ -434,7 +436,8 @@ export function ZineEditor() {
       <span className="mono" style={{ fontSize: 11.5, textAlign: 'right', color: 'var(--text)' }}>{m}%</span>
     </label>
   );
-  const settingsNote = carousel ? `Download saves a zip of JPEGs, 1080 px wide, in order. A carousel holds ${MAX_SLIDES} slides.`
+  const settingsNote = isSet ? 'Download saves the original of each photo, numbered in this order, to make the artwork in another app. The files are not changed.'
+    : carousel ? `Download saves a zip of JPEGs, 1080 px wide, in order. A carousel holds ${MAX_SLIDES} slides.`
     : notebook ? 'Download saves the original of each photograph, numbered in page order. The files are not changed.'
     : calendar ? `The PDF has thirteen ${sizeLabel(z.pageSize)} pages at 300 dpi: the cover, then a month a page. Print one side, then bind or hang it at the top.`
     : folded ? 'The PDF is two sheets: the outside (back and front) and the inside. Print them on both sides of one sheet of card, flipping on the short edge, then fold it in half.'
@@ -574,15 +577,39 @@ export function ZineEditor() {
   const donePanel = (
     <section aria-label="Done" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <h2 style={{ font: `400 24px/1 ${serif}`, margin: 0 }}>Done · Read-only</h2>
-      <p style={{ color: 'var(--muted)', fontSize: 13.5, lineHeight: 1.6, margin: 0 }}>{emptySlots ? `${emptySlots} empty ${emptySlots > 1 ? 'slots' : 'slot'} will print blank. ` : ''}{carousel ? 'Download the slides, or send them to Buffer to post on Instagram.' : notebook ? 'Download the originals to print them.' : isSheet(z.pageSize) ? 'Download the PDF and print it on one sheet.' : 'Download the PDF and print it.'}<br /><br />Choose Progress or Review above to make changes.</p>
-      {notebook ? <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={!placed.size || DEMO} title={DEMO ? 'Downloads are made by a Frames server, so the demo cannot make one.' : undefined} onClick={() => void downloadOriginals(z.pages.flatMap((p) => p.photos.slice(0, 1)).filter((x): x is number => x != null))}>Download originals</button> :
+      <p style={{ color: 'var(--muted)', fontSize: 13.5, lineHeight: 1.6, margin: 0 }}>{emptySlots ? `${emptySlots} empty ${emptySlots > 1 ? 'slots' : 'slot'} will print blank. ` : ''}{carousel ? 'Download the slides, or send them to Buffer to post on Instagram.' : isSet ? 'Download the originals to make the artwork in another app.' : notebook ? 'Download the originals to print them.' : isSheet(z.pageSize) ? 'Download the PDF and print it on one sheet.' : 'Download the PDF and print it.'}<br /><br />Choose Progress or Review above to make changes.</p>
+      {isSet ? <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={!z.candidates.length || DEMO} title={DEMO ? 'Downloads are made by a Frames server, so the demo cannot make one.' : undefined} onClick={() => void downloadOriginals(z.candidates)}>Download originals</button> :
+      notebook ? <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={!placed.size || DEMO} title={DEMO ? 'Downloads are made by a Frames server, so the demo cannot make one.' : undefined} onClick={() => void downloadOriginals(z.pages.flatMap((p) => p.photos.slice(0, 1)).filter((x): x is number => x != null))}>Download originals</button> :
       <a className="btn primary" style={{ alignSelf: 'flex-start' }} href={z.pages.length && !DEMO ? `/api/zines/${z.id}/${carousel ? 'zip' : 'pdf'}` : undefined} aria-disabled={!z.pages.length || DEMO} title={DEMO ? 'Downloads are made by a Frames server, so the demo cannot make one.' : undefined} download>{carousel ? 'Download slides' : 'Download PDF'}</a>}
       {carousel && <button type="button" className="btn outline" style={{ alignSelf: 'flex-start' }} disabled={!z.pages.length || DEMO} title={DEMO ? 'Buffer posts are sent by a Frames server, so the demo cannot send one.' : undefined} onClick={() => setBuffer(true)}>Post to Buffer…</button>}
       <span style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>{settingsNote}</span>
     </section>
   );
 
-  const meta = fixed ? `${sizeLabel(z.pageSize)} · ${cardKind ? (folded ? 'Folded card' : 'Postcard') : 'Calendar'}` : carousel ? `${printed.length} slides · ${z.pageSize} · Instagram carousel` : `${printed.length} pages · ${sizeLabel(z.pageSize)} · ${What}`;
+  const setPanel = (
+    <section aria-label="Settings" style={{ display: 'flex', flexDirection: 'column', gap: 18, flex: 1 }}>
+      <h2 style={{ font: `400 24px/1 ${serif}`, margin: 0 }}>{What}</h2>
+      <span style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.5 }}>{settingsNote}</span>
+      <button className="btn outline" style={{ ...pill, alignSelf: 'flex-start' }} onClick={() => setAdding(true)}>Add photos…</button>
+      <span style={{ marginTop: 'auto', fontSize: 12.5, color: 'var(--faint)', borderTop: '1px solid var(--hair)', paddingTop: 14 }}>Download is in the Done panel. Remove with the bin by the name.</span>
+    </section>
+  );
+  // The set's photos on the wall, numbered as they download.
+  const setGrid = (
+    <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${phone ? 120 : 160}px, 1fr))`, gap: 20, width: '100%' }}>
+      {z.candidates.map((cid, i) => (
+        <div key={cid} style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+          <img src={imgUrl(cid, 'thumb')} alt="" style={{ width: '100%', aspectRatio: '1', objectFit: 'contain', display: 'block' }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+            <span className="mono" style={{ flex: 1, fontSize: 11, color: 'var(--text2)' }}>{String(i + 1).padStart(2, '0')}</span>
+            {!readOnly && <button type="button" onClick={(e) => { e.stopPropagation(); removeCandidate(cid); }} style={{ color: 'var(--muted)', fontSize: 12 }} aria-label={`Remove photo ${i + 1} from the set`}>Remove</button>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  const meta = isSet ? `${z.candidates.length} photo${z.candidates.length === 1 ? '' : 's'} · Image set` : fixed ? `${sizeLabel(z.pageSize)} · ${cardKind ? (folded ? 'Folded card' : 'Postcard') : 'Calendar'}` : carousel ? `${printed.length} slides · ${z.pageSize} · Instagram carousel` : `${printed.length} pages · ${sizeLabel(z.pageSize)} · ${What}`;
   const count = calendar ? `Cover and 12 months · ${entryName(1)} to ${entryName(12)}` : cardKind ? (folded ? 'Front, inside and back · folds in half' : 'Front and back') : notebook ? `${z.pages.length} photo${z.pages.length === 1 ? '' : 's'} · ${printed.length} pages` : zine ? `${printed.length} pages${isSheet(z.pageSize) ? ` · folds from one ${sizeLabel(z.pageSize)}` : ''}` : `${printed.length} of ${MAX_SLIDES} slides · ${z.pageSize}`;
 
   return (
@@ -612,21 +639,22 @@ export function ZineEditor() {
           <div style={{ position: 'absolute', top: 14, right: 14, display: 'flex', gap: 8 }}>
             {!readOnly && carousel && printed.length < MAX_SLIDES && <WallButton onClick={(e) => { e.stopPropagation(); addSlide(); }}>+ Slide</WallButton>}
             {!readOnly && notebook && z.pages.length < MAX_PAGES && <WallButton onClick={(e) => { e.stopPropagation(); addSlide(); }}>+ Page</WallButton>}
-            <WallButton disabled={readOnly || !unplaced} title={readOnly ? 'Done · read-only' : unplaced ? `Place ${unplaced} candidate${unplaced > 1 ? 's' : ''} in the empty slots, in order` : 'Every candidate is placed'} onClick={(e) => { e.stopPropagation(); fill(); }}>Fill in order</WallButton>
+            {!readOnly && isSet && <WallButton onClick={(e) => { e.stopPropagation(); setAdding(true); }}>+ Photos</WallButton>}
+            {!isSet && <WallButton disabled={readOnly || !unplaced} title={readOnly ? 'Done · read-only' : unplaced ? `Place ${unplaced} candidate${unplaced > 1 ? 's' : ''} in the empty slots, in order` : 'Every candidate is placed'} onClick={(e) => { e.stopPropagation(); fill(); }}>Fill in order</WallButton>}
           </div>
-          {!z.pages.length ? <p className="muted" style={{ textAlign: 'center' }}>No {word}s yet. Add one, or use Fill in order.</p> : carousel ? carouselRow : notebook ? notebookGrid : calendar ? calendarGrid : cardKind ? cardGrid : zineGrid}
+          {isSet ? (z.candidates.length ? setGrid : <p className="muted" style={{ textAlign: 'center' }}>No photos yet. Add some with + Photos.</p>) : !z.pages.length ? <p className="muted" style={{ textAlign: 'center' }}>No {word}s yet. Add one, or use Fill in order.</p> : carousel ? carouselRow : notebook ? notebookGrid : calendar ? calendarGrid : cardKind ? cardGrid : zineGrid}
           {/* On a phone the hint wraps, so it sits below the pages instead of over them. */}
           <div style={phone ? { marginTop: 'auto', paddingTop: 28, display: 'flex', alignItems: 'flex-end', gap: 12 } : { position: 'absolute', left: 14, right: 16, bottom: 14, display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span style={{ flex: 1, fontSize: 12, color: 'var(--text2)' }}>{readOnly ? 'Done · read-only' : `Click a ${word} to edit it · drag a photo onto another to swap${carousel ? ' · drag the row to scroll' : ''}`}</span>
-            <span className="mono" style={{ fontSize: 11.5, color: 'var(--text2)' }}>{count}</span>
+            <span style={{ flex: 1, fontSize: 12, color: 'var(--text2)' }}>{readOnly ? 'Done · read-only' : isSet ? 'Photos download in this order' : `Click a ${word} to edit it · drag a photo onto another to swap${carousel ? ' · drag the row to scroll' : ''}`}</span>
+            <span className="mono" style={{ fontSize: 11.5, color: 'var(--text2)' }}>{isSet ? meta : count}</span>
           </div>
         </div>
         <aside className="zine-panel" style={{ background: 'var(--surface)', borderRadius: 8, padding: 20, display: 'flex', flexDirection: 'column', gap: 18, fontSize: 13.5, order: phone ? -1 : 0 }}>
-          {readOnly ? donePanel : selectionPanel || settingsPanel}
+          {readOnly ? donePanel : isSet ? setPanel : selectionPanel || settingsPanel}
         </aside>
       </div>
 
-      <section aria-label="Candidates" style={{ paddingTop: 20, borderTop: '1px solid var(--hair)' }}>
+      {!isSet && <section aria-label="Candidates" style={{ paddingTop: 20, borderTop: '1px solid var(--hair)' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
           <h2 style={{ font: `400 26px/1 ${serif}`, margin: 0 }}>Candidates</h2>
           <span className="mono faint" style={{ fontSize: 11 }}>{z.candidates.length} · {placed.size} placed · {unplaced} not placed</span>
@@ -649,7 +677,7 @@ export function ZineEditor() {
             </div>
           ))}
         </div>
-      </section>
+      </section>}
 
       {toast && (
         <ToastSlot>
