@@ -22,9 +22,7 @@ This wiki is the full documentation. The [README](https://github.com/trentnbauer
 - [Compositions](Compositions): the wall editor, room photo, print sheet and export.
 - [Zines](Zines): printable folded booklets.
 - [Instagram carousels](Instagram-carousels)
-- [Notebooks](Notebooks)
 - [Image sets](Image-sets): a collection of photos to download and make the artwork in another app.
-- [Calendars and cards](Calendars-and-cards): a wall calendar, postcards and folded greetings cards.
 - [Places, camera details and search](Places-and-camera): the map pin and its public precision, camera fields, ⌘K.
 - [Notifications, community and gear](Notifications-community-and-gear)
 - [Share links](Share-links): sharing a composition or a photoshoot, guests, ratings and suggestions.

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { defaultStart, FOLD_ORDER, imposeFold, monthCells, monthOf, parseOptions, pairBoxes, parsePages, printedPages, renderPage, textLayer, threeBoxes, type ZinePage } from './zine.js';
+import { FOLD_ORDER, imposeFold, pairBoxes, parsePages, printedPages, renderPage, textLayer, threeBoxes, type ZinePage } from './zine.js';
 import { api, cleanup, jpg, makeEnv, svg, type Env } from './testutil.js';
 
 let env: Env, a: ReturnType<typeof api>, ids: number[];
@@ -188,22 +188,6 @@ it('makes a carousel: a slide a photograph, slides in a row with no cover or pad
   expect((await a.get(`/api/zines/${zine.id}/zip`)).status).toBe(404);
 });
 
-it('makes a notebook: each photograph on a right-hand page facing its number and note, with no PDF', async () => {
-  const n = (await a.post('/api/zines', { kind: 'notebook', photoIds: ids, name: 'The view' })).body;
-  expect(n).toMatchObject({ kind: 'notebook', pageSize: 'a6', pageCount: 0, candidates: ids, printedCount: 4 });
-  expect(printedPages(n.pages, 0, 'notebook').map((p) => p.layout)).toEqual(['note', 'photo', 'note', 'photo']);
-  expect((await a.post('/api/zines', { kind: 'notebook', pageSize: 'a3-fold' })).body.error).toMatch(/pocket, a6 or a5/);
-  expect((await a.post('/api/zines', { kind: 'zine', pageSize: 'pocket' })).status).toBe(400);
-  expect((await a.put(`/api/zines/${n.id}`, { pageCount: 8 })).status).toBe(400);
-  expect((await a.put(`/api/zines/${n.id}`, { pages: [{ layout: 'two', photos: [ids[0], ids[1]] }] })).body.error).toMatch(/one photograph/);
-  const text = { on: true, body: 'The view.', pos: 'bottom', font: 'serif' };
-  const saved = (await a.put(`/api/zines/${n.id}`, { pageSize: 'pocket', pages: [{ layout: 'one', photos: [ids[0]], text }, { layout: 'one', photos: [ids[1]], text: { ...text, on: false } }] })).body;
-  expect(saved).toMatchObject({ pageSize: 'pocket', printedCount: 4 });
-  expect((await a.get(`/api/zines/${n.id}/pdf`)).status).toBe(404); // exported as the originals, from the web app
-  expect((await a.get(`/api/zines/${n.id}/zip`)).status).toBe(404);
-});
-
-
 it('makes a set: only its photographs, in order, with no pages, PDF or slides', async () => {
   const s = (await a.post('/api/zines', { kind: 'set', photoIds: [ids[1], ids[0]], name: 'For the print' })).body;
   expect(s).toMatchObject({ kind: 'set', pages: [], candidates: [ids[1], ids[0]], printedCount: 0, coverId: ids[1] });
@@ -213,72 +197,18 @@ it('makes a set: only its photographs, in order, with no pages, PDF or slides', 
   expect((await a.get(`/api/zines/${s.id}/zip`)).status).toBe(404);
 });
 
+it('turns notebooks, calendars and cards into sets that keep their photographs, and makes no more of them', async () => {
+  for (const kind of ['notebook', 'calendar', 'card']) expect((await a.post('/api/zines', { kind })).body.error).toMatch(/zine, a carousel or a set/);
+  const { migrate } = await import("./db.js"), db = env.db;
+  const add = (kind: string, pages: unknown, candidates: unknown) => Number(db.prepare("INSERT INTO zines(kind, name, page_size, margin, pages, page_count, candidates, options, created_at, updated_at) VALUES(?, 'Old', 'a4', 6, ?, 0, ?, '{\"start\":\"2027-01\"}', '', '')").run(kind, JSON.stringify(pages), JSON.stringify(candidates)).lastInsertRowid);
+  const cal = add('calendar', [{ layout: 'one', photos: [ids[1]], text: { on: true, body: '2027' } }, { layout: 'two', photos: [null, ids[0]] }], [ids[0], ids[1], 999]);
+  const bad = add('notebook', 'not json', '{}'), zine = add('zine', [], []);
+  db.pragma(`user_version = ${(db.pragma('user_version', { simple: true }) as number) - 1}`);
+  migrate(db);
+  expect((await a.get(`/api/zines/${cal}`)).body).toMatchObject({ kind: 'set', pages: [], pageSize: 'a5', candidates: [ids[1], ids[0]], coverId: ids[1] });
+  expect((await a.get(`/api/zines/${bad}`)).body).toMatchObject({ kind: 'set', candidates: [] });
+  expect((await a.get(`/api/zines/${zine}`)).body.kind).toBe('zine');
+});
+
 const pdfPages = (b: Buffer) => { const t = b.toString('latin1'); return { n: (t.match(/\/Type \/Page /g) ?? []).length, box: /\/MediaBox \[([^\]]+)\]/.exec(t)![1] }; };
 
-it('works out a calendar\'s months, where each month starts, and its options', () => {
-  expect(monthOf('2027-01', 1)).toEqual({ year: 2027, month: 0 });
-  expect(monthOf('2026-11', 3)).toEqual({ year: 2027, month: 0 }); // November, December, January
-  expect(monthOf('2026-11', 12)).toEqual({ year: 2027, month: 9 });
-  // 1 February 2027 is a Monday; 1 September 2024 a Sunday. February 2028 has a leap day.
-  expect(monthCells(2027, 1, 'mon')).toEqual({ offset: 0, days: 28 });
-  expect(monthCells(2027, 1, 'sun')).toEqual({ offset: 1, days: 28 });
-  expect(monthCells(2024, 8, 'mon')).toEqual({ offset: 6, days: 30 });
-  expect(monthCells(2028, 1, 'mon').days).toBe(29);
-  expect(defaultStart(new Date(2026, 2, 1))).toBe('2026-01');
-  expect(defaultStart(new Date(2026, 9, 1))).toBe('2027-01');
-  expect(parseOptions({ start: '2027-13' })).toMatch(/YYYY-MM/);
-  expect(parseOptions({ weekStart: 'tue' })).toMatch(/mon or sun/);
-  expect(parseOptions([])).toMatch(/object/);
-  expect(parseOptions({ start: '2027-04', weekStart: 'sun' })).toEqual({ start: '2027-04', weekStart: 'sun' });
-});
-
-it('makes a calendar: a cover and twelve months from the photographs picked, printed as a PDF of thirteen pages', async () => {
-  const c = (await a.post('/api/zines', { kind: 'calendar', photoIds: ids, options: { start: '2027-01' } })).body;
-  expect(c).toMatchObject({ kind: 'calendar', pageSize: 'a4', pageCount: 0, printedCount: 13, options: { start: '2027-01' } });
-  expect(c.pages[0]).toMatchObject({ layout: 'one', photos: [ids[0]], text: { on: true, body: '2027' } });
-  expect(c.pages.slice(1, 4).map((p: ZinePage) => p.photos)).toEqual([[ids[0]], [ids[1]], [null]]);
-  expect((await a.post('/api/zines', { kind: 'calendar', pageSize: 'a5' })).body.error).toMatch(/a4 or a3/);
-  expect((await a.post('/api/zines', { kind: 'calendar', options: { start: 'soon' } })).status).toBe(400);
-  // Always thirteen pages, never a spread; the options change in part.
-  expect((await a.put(`/api/zines/${c.id}`, { pages: c.pages.slice(0, 12) })).body.error).toMatch(/twelve months/);
-  expect((await a.put(`/api/zines/${c.id}`, { pages: [...c.pages.slice(0, 12), { layout: 'spread', photos: [] }] })).body.error).toMatch(/no spreads/);
-  expect((await a.put(`/api/zines/${c.id}`, { options: { weekStart: 'sun' } })).body.options).toEqual({ start: '2027-01', weekStart: 'sun' });
-  const pages = [...c.pages]; pages[2] = { layout: 'two', photos: [ids[0], ids[1]] };
-  expect((await a.put(`/api/zines/${c.id}`, { pages, pageSize: 'a3' })).body).toMatchObject({ pageSize: 'a3', printedCount: 13 });
-  const pdf = await a.get(`/api/zines/${c.id}/pdf`);
-  expect(pdfPages(pdf.body as Buffer)).toEqual({ n: 13, box: '0 0 841.89 1190.55' }); // A3 in points
-  // Options belong to a calendar.
-  const z = (await a.post('/api/zines', {})).body;
-  expect((await a.put(`/api/zines/${z.id}`, { options: { start: '2027-01' } })).status).toBe(400);
-}, 60_000); // thirteen A3 pages at 300 dpi
-
-it('makes a postcard (front and back) and a folded card printed on two sheets, and switches between them with their pages', async () => {
-  const p = (await a.post('/api/zines', { kind: 'card', photoIds: [ids[1]] })).body;
-  expect(p).toMatchObject({ kind: 'card', pageSize: 'postcard', printedCount: 2 });
-  expect(p.pages.map((x: ZinePage) => x.layout)).toEqual(['one', 'blank']);
-  const msg = { on: true, body: 'Wish you were here.', pos: 'top', font: 'serif' };
-  expect((await a.put(`/api/zines/${p.id}`, { pages: [p.pages[0], { layout: 'blank', photos: [], text: msg }] })).status).toBe(200);
-  expect(pdfPages((await a.get(`/api/zines/${p.id}/pdf`)).body as Buffer)).toEqual({ n: 2, box: '0 0 419.53 297.64' }); // A6 landscape
-  // Folding it needs four pages, sent with the size.
-  expect((await a.put(`/api/zines/${p.id}`, { pageSize: '5x7' })).body.error).toMatch(/folded card/);
-  const four = [p.pages[0], { layout: 'blank', photos: [] }, { layout: 'blank', photos: [], text: msg }, { layout: 'blank', photos: [] }];
-  expect((await a.put(`/api/zines/${p.id}`, { pageSize: '5x7', pages: four })).body).toMatchObject({ pageSize: '5x7', printedCount: 4 });
-  expect(pdfPages((await a.get(`/api/zines/${p.id}/pdf`)).body as Buffer)).toEqual({ n: 2, box: '0 0 720.00 504.00' }); // two 10 × 7 inch sheets
-  const f = (await a.post('/api/zines', { kind: 'card', pageSize: 'a6' })).body;
-  expect(f.pages).toHaveLength(4);
-  expect((await a.post('/api/zines', { kind: 'card', pageSize: 'a4' })).body.error).toMatch(/postcard/);
-  expect((await a.post('/api/zines', { kind: 'zine', pageSize: 'postcard' })).status).toBe(400);
-}, 30_000);
-
-it('draws a calendar month with its dates below the photograph', async () => {
-  const { renderCalendarPage } = await import('./zine.js');
-  const file = path.join(os.tmpdir(), `cal-${process.pid}.png`);
-  await sharp({ create: { width: 300, height: 200, channels: 3, background: '#ff0000' } }).png().toFile(file);
-  const jpeg = await renderCalendarPage(1, { layout: 'one', photos: [1] }, 'a4', 6, () => file, '#ffffff', { start: '2027-02' });
-  const { data, info } = await sharp(jpeg).raw().toBuffer({ resolveWithObject: true });
-  const dark = (y0: number, y1: number) => { let n = 0; for (let y = Math.round(y0 * info.height); y < y1 * info.height; y++) for (let x = 0; x < info.width; x++) { const k = (y * info.width + x) * 3; if (data[k] < 100 && data[k + 1] < 100) n++; } return n; };
-  expect(dark(0.65, 0.98)).toBeGreaterThan(1000); // the dates are drawn
-  const k = (Math.round(info.height * 0.3) * info.width + Math.round(info.width / 2)) * 3;
-  expect(data[k]).toBeGreaterThan(200); expect(data[k + 1]).toBeLessThan(60); // the photograph is up top
-  fs.rmSync(file, { force: true });
-});

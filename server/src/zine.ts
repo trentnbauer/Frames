@@ -11,11 +11,6 @@ import { forgetBufferSlides } from './buffer.js';
  * across two facing pages, borderless only at the fold. Page 1 is the cover, on its own on the right, so facing pages are 2–3, 4–5 and so on: a
  * spread that would start on a right-hand page gets a blank page before it, and the booklet is filled out with blank pages to a
  * multiple of four (a folded sheet holds four pages). Zine pages can carry a line or two of text. The PDF is made from the previews, at 300 dpi.
- * A notebook is kept with them too: each entry is one photograph on a right-hand page, facing a left-hand page with its number and a note (or blank).
- * It is exported as the original files, from the web app, so it has no PDF.
- * A calendar is a cover and twelve months, each a page with its photographs above and the month's dates below.
- * A card is a postcard (a front, and a back with room for a message, the address and a stamp) or a folded greetings card (a front,
- * the inside left and right, and a back), told apart by its size. Both are printed from a PDF, a folded card on two sheets for duplex.
  * A set is only a collection of photographs (its candidates, in order) with no pages, exported as the original files to make the artwork in another app.
  */
 export const LAYOUTS = { one: 1, two: 2, three: 3, spread: 1, blank: 0 } as const;
@@ -25,40 +20,18 @@ export type Arrange = 'portraits-top' | 'landscape-top';
 export type ZinePage = { layout: Layout; photos: (number | null)[]; text?: PageText; arrange?: Arrange };
 /** Page sizes in millimetres. Carousel slides are 1080 px wide, Instagram's width: 91.44 mm at 300 dpi. */
 export const SIZES = {
-  'a3-fold': [105, 148.5], 'a4-fold': [74.25, 105], a5: [148, 210], a6: [105, 148], square: [200, 200], '4:5': [91.44, 114.3], '3:4': [91.44, 121.92], '1:1': [91.44, 91.44], pocket: [90, 140],
-  a4: [210, 297], a3: [297, 420], postcard: [148, 105], 'postcard-6x4': [152.4, 101.6], '5x7': [127, 177.8],
+  'a3-fold': [105, 148.5], 'a4-fold': [74.25, 105], a5: [148, 210], a6: [105, 148], square: [200, 200], '4:5': [91.44, 114.3], '3:4': [91.44, 121.92], '1:1': [91.44, 91.44],
 } as const;
-export const KINDS = ['zine', 'carousel', 'notebook', 'calendar', 'card', 'set'] as const;
+export const KINDS = ['zine', 'carousel', 'set'] as const;
 export type Kind = (typeof KINDS)[number];
 /** The same three stages as a composition. Done is read-only: only the stage itself can change. */
 export const STAGES = ['progress', 'review', 'done'] as const;
 export type Stage = (typeof STAGES)[number];
-const SHAPES = ['4:5', '3:4', '1:1'], NOTEBOOK_SIZES = ['pocket', 'a6', 'a5'], ZINE_SIZES = ['a3-fold', 'a4-fold', 'a5', 'a6', 'square'];
-const CALENDAR_SIZES = ['a4', 'a3'], POSTCARDS = ['postcard', 'postcard-6x4'], FOLDED = ['a6', '5x7'];
-/** The page sizes each kind takes: a zine's sheet (or the sizes of zines made before), a carousel's slide shape, a notebook's paper, a calendar's page, a card's face. */
-const SIZES_OF: Record<Kind, string[]> = { zine: ZINE_SIZES, carousel: SHAPES, notebook: NOTEBOOK_SIZES, calendar: CALENDAR_SIZES, card: [...POSTCARDS, ...FOLDED], set: ['a5'] };
+const SHAPES = ['4:5', '3:4', '1:1'], ZINE_SIZES = ['a3-fold', 'a4-fold', 'a5', 'a6', 'square'];
+/** The page sizes each kind takes: a zine's sheet (or the sizes of zines made before), a carousel's slide shape; a set has none (a5 is stored). */
+const SIZES_OF: Record<Kind, string[]> = { zine: ZINE_SIZES, carousel: SHAPES, set: ['a5'] };
 const sizeOk = (kind: Kind, size: string) => SIZES_OF[kind].includes(size);
-const sizeError = (kind: Kind) => ({ carousel: 'The slide shape must be 4:5, 3:4 or 1:1.', notebook: 'The paper must be pocket, a6 or a5.', calendar: 'A calendar is a4 or a3.', card: 'A card is postcard, postcard-6x4 (postcards), a6 or 5x7 (folded cards).', zine: 'Choose the sheet to print on: a3-fold or a4-fold.', set: 'A set has no page size.' })[kind];
-/** A card of this size is folded (front, inside left, inside right, back); otherwise it is a postcard (front and back). */
-export const isFolded = (size: string) => FOLDED.includes(size);
-/** How many pages a calendar or card always has: a cover and twelve months; a postcard's two sides; a folded card's four. */
-export const fixedPages = (kind: Kind, size: string) => (kind === 'calendar' ? 13 : kind === 'card' ? (isFolded(size) ? 4 : 2) : 0);
-/** A calendar's first month (YYYY-MM) and the day its weeks start on. */
-export type ZineOptions = { start?: string; weekStart?: 'mon' | 'sun' };
-export function parseOptions(v: unknown): ZineOptions | string {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return 'The options are an object.';
-  const o = v as Row, out: ZineOptions = {};
-  if (o.start !== undefined) { if (typeof o.start !== 'string' || !/^(19[7-9]\d|2[01]\d\d)-(0[1-9]|1[0-2])$/.test(o.start)) return 'The calendar starts on a month written YYYY-MM, like 2027-01.'; out.start = o.start; }
-  if (o.weekStart !== undefined) { if (o.weekStart !== 'mon' && o.weekStart !== 'sun') return 'Weeks start on mon or sun.'; out.weekStart = o.weekStart; }
-  return out;
-}
-/** A calendar made late in the year is for the next one. */
-export const defaultStart = (now = new Date()) => `${now.getMonth() >= 8 ? now.getFullYear() + 1 : now.getFullYear()}-01`;
-/** The year and month (0–11) of a calendar's page `entry` (1–12; 0 is the cover). */
-export function monthOf(start: string, entry: number): { year: number; month: number } {
-  const [y, mo] = start.split('-').map(Number), k = mo - 1 + entry - 1;
-  return { year: y + Math.floor(k / 12), month: ((k % 12) + 12) % 12 };
-}
+const sizeError = (kind: Kind) => ({ carousel: 'The slide shape must be 4:5, 3:4 or 1:1.', zine: 'Choose the sheet to print on: a3-fold or a4-fold.', set: 'A set has no page size.' })[kind];
 export const MAX_SLIDES = 20; // Instagram's carousel limit
 export type PageSize = keyof typeof SIZES;
 /**
@@ -73,7 +46,7 @@ export const MAX_TEXT = 280;
 const DPI = 300;
 
 /** One printed page: what is on it, and whether Frames added it (a blank before a spread, or padding at the end). */
-export type Printed = { layout: Layout | 'left' | 'right' | 'note' | 'photo'; photos: (number | null)[]; entry: number | null };
+export type Printed = { layout: Layout | 'left' | 'right'; photos: (number | null)[]; entry: number | null };
 
 export const PAGE_COUNTS = [8, 16, 24] as const;
 export const MAX_CANDIDATES = 500;
@@ -82,9 +55,7 @@ export const MAX_CANDIDATES = 500;
 export function printedPages(pages: ZinePage[], count = 0, kind: Kind = 'zine'): Printed[] {
   const out: Printed[] = [];
   pages.forEach((p, entry) => {
-    // A notebook entry is a facing pair: the note on the left, the photograph on the right (turned upright if it is landscape).
-    if (kind === 'notebook') out.push({ layout: 'note', photos: [], entry }, { layout: 'photo', photos: p.photos.slice(0, 1), entry });
-    else if (p.layout === 'spread') {
+    if (p.layout === 'spread') {
       // A carousel has no cover or facing pages: a photograph across two slides can start on any slide.
       if (kind === 'zine' && out.length % 2 === 0) out.push({ layout: 'blank', photos: [], entry: null });
       out.push({ layout: 'left', photos: p.photos, entry }, { layout: 'right', photos: p.photos, entry });
@@ -202,65 +173,6 @@ async function photoLayers(p: Printed, W: number, H: number, m: number, file: (i
   return layers;
 }
 
-/** The share of a calendar page its photographs take; the month's dates fill the rest. */
-export const CALENDAR_PHOTO = 0.6;
-const WEEKDAYS = { mon: ['M', 'T', 'W', 'T', 'F', 'S', 'S'], sun: ['S', 'M', 'T', 'W', 'T', 'F', 'S'] };
-/** Where the 1st falls (0 = first column) and how many days the month has. Six rows always fit. */
-export function monthCells(year: number, month: number, weekStart: 'mon' | 'sun') {
-  const first = new Date(Date.UTC(year, month, 1)).getUTCDay();
-  return { offset: weekStart === 'mon' ? (first + 6) % 7 : first, days: new Date(Date.UTC(year, month + 1, 0)).getUTCDate() };
-}
-export const monthName = (month: number) => new Intl.DateTimeFormat('en-GB', { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2000, month, 1)));
-/** A month's dates as an SVG of w × h: its name and year, the days of the week, then the dates in six rows. As the editor draws it. */
-export function monthGrid(year: number, month: number, weekStart: 'mon' | 'sun', w: number, h: number, ink: string): Buffer {
-  const { offset, days } = monthCells(year, month, weekStart);
-  const head = h * 0.2, dayRow = h * 0.09, cellW = w / 7, cellH = (h - head - dayRow) / 6;
-  const serifF = "'Instrument Serif', Georgia, serif", monoF = "'IBM Plex Mono', monospace";
-  const num = Math.round(Math.min(cellH * 0.42, cellW * 0.3)), small = Math.round(dayRow * 0.45);
-  const parts = [
-    `<text x="0" y="${Math.round(head * 0.72)}" font-family="${serifF}" font-size="${Math.round(head * 0.66)}" fill="${ink}">${monthName(month)}</text>`,
-    `<text x="${w}" y="${Math.round(head * 0.72)}" text-anchor="end" font-family="${monoF}" font-size="${Math.round(head * 0.24)}" letter-spacing="${Math.round(head * 0.02)}" fill="${ink}">${year}</text>`,
-    ...WEEKDAYS[weekStart].map((d, c) => `<text x="${Math.round((c + 1) * cellW - cellW * 0.12)}" y="${Math.round(head + dayRow * 0.7)}" text-anchor="end" font-family="${monoF}" font-size="${small}" fill="${ink}" fill-opacity="0.6">${d}</text>`),
-    ...Array.from({ length: 6 }, (_, r) => `<rect x="0" y="${Math.round(head + dayRow + r * cellH)}" width="${w}" height="${Math.max(1, Math.round(h / 500))}" fill="${ink}" fill-opacity="0.22"/>`),
-    ...Array.from({ length: days }, (_, d) => { const k = offset + d, c = k % 7, r = Math.floor(k / 7); return `<text x="${Math.round((c + 1) * cellW - cellW * 0.12)}" y="${Math.round(head + dayRow + r * cellH + num * 1.25)}" text-anchor="end" font-family="${monoF}" font-size="${num}" fill="${ink}">${d + 1}</text>`; }),
-  ];
-  return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w)}" height="${Math.round(h)}">${parts.join('')}</svg>`);
-}
-
-/** One calendar page as a JPEG: the cover (entry 0) like a zine page, a month with its photographs above its dates. */
-export async function renderCalendarPage(entry: number, page: ZinePage, size: PageSize, marginPct: number, file: (id: number | null) => string | null, bg: string, opts: ZineOptions): Promise<Buffer> {
-  const p: Printed = { layout: page.layout, photos: page.photos, entry };
-  if (entry === 0) return renderPage(p, size, marginPct, file, bg, page);
-  const W = px(SIZES[size][0]), H = px(SIZES[size][1]), m = Math.round((W * marginPct) / 100), top = Math.round(H * CALENDAR_PHOTO);
-  const layers = await photoLayers(p, W, top, m, file, page);
-  const gm = Math.max(m, Math.round(W * 0.06)), { year, month } = monthOf(opts.start ?? defaultStart(), entry);
-  const gw = W - 2 * gm, gh = H - top - gm - Math.round(gm * 0.4);
-  if (gw > 10 && gh > 10) layers.push({ input: monthGrid(year, month, opts.weekStart ?? 'mon', gw, gh, isDark(bg) ? '#ffffff' : '#1a1a1a'), left: gm, top: top + Math.round(gm * 0.4) });
-  return sharp({ create: { width: W, height: H, channels: 3, background: bg } }).composite(layers).jpeg({ quality: 88 }).toBuffer();
-}
-
-/** A postcard's back: the message on the left (the page's text, smaller), a line down the middle, a stamp box and address lines on the right. */
-export async function renderPostcardBack(page: ZinePage, size: PageSize, bg: string): Promise<Buffer> {
-  const W = px(SIZES[size][0]), H = px(SIZES[size][1]), pad = Math.round(W * 0.06), ink = isDark(bg) ? '#ffffff' : '#1a1a1a', line = Math.max(2, Math.round(W / 900));
-  const sw = Math.round(W * 0.13), sh = Math.round(sw * 1.2), lx = Math.round(W / 2 + pad * 0.6);
-  const lines = [0, 1, 2, 3].map((k) => Math.round(H * 0.46 + k * ((H - pad - H * 0.46) / 3.4)));
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect x="${Math.round(W / 2 - line / 2)}" y="${pad}" width="${line}" height="${H - 2 * pad}" fill="${ink}" fill-opacity="0.35"/>`
-    + `<rect x="${W - pad - sw}" y="${pad}" width="${sw}" height="${sh}" fill="none" stroke="${ink}" stroke-opacity="0.45" stroke-width="${line}" stroke-dasharray="${line * 4} ${line * 3}"/>`
-    + lines.map((y) => `<rect x="${lx}" y="${y}" width="${W - pad - lx}" height="${line}" fill="${ink}" fill-opacity="0.35"/>`).join('') + '</svg>';
-  const layers: OverlayOptions[] = [{ input: Buffer.from(svg), left: 0, top: 0 }];
-  const t = page.text && textLayer(page.text, Math.round(W / 2), H, bg, false, 0.45);
-  if (t) layers.push({ input: t, left: 0, top: 0 });
-  return sharp({ create: { width: W, height: H, channels: 3, background: bg } }).composite(layers).jpeg({ quality: 88 }).toBuffer();
-}
-
-/** Two faces side by side on one sheet (a folded card's outside or inside), with small fold marks at the top and bottom of the middle. */
-export async function sideBySide(left: Buffer, right: Buffer, W: number, H: number, marks: boolean): Promise<{ data: Buffer; w: number; h: number }> {
-  const tick = Math.round(H * 0.025), lw = Math.max(2, Math.round(W / 900));
-  const fold = marks ? [0, H - tick].map((top) => ({ input: { create: { width: lw, height: tick, channels: 3 as const, background: '#9a9a9a' } }, left: W - Math.round(lw / 2), top })) : [];
-  const data = await sharp({ create: { width: W * 2, height: H, channels: 3, background: '#ffffff' } }).composite([{ input: left, left: 0, top: 0 }, { input: right, left: W, top: 0 }, ...fold]).jpeg({ quality: 88 }).toBuffer();
-  return { data, w: W * 2, h: H };
-}
-
 /** The 8 pages (in reading order) laid on one sheet for folding, as FOLD_ORDER says, the top row turned upside down. */
 export async function imposeFold(pages: Buffer[], pw: number, ph: number, bg = '#ffffff'): Promise<{ data: Buffer; w: number; h: number }> {
   const layers = await Promise.all(FOLD_ORDER.flatMap((row, r) => row.map(async (n, c) => {
@@ -297,15 +209,7 @@ export function pdfOf(jpegs: { data: Buffer; w: number; h: number }[], ptW: numb
   return Buffer.concat(chunks);
 }
 
-type ZineRow = { id: number; kind: Kind; colour: string; name: string; page_size: PageSize; margin: number; pages: string; page_count: number; candidates: string; options: string; stage: Stage; created_at: string; updated_at: string };
-const readOptions = (s: string | undefined): ZineOptions => { try { const o = parseOptions(JSON.parse(s ?? '{}')); return typeof o === 'string' ? {} : o; } catch { return {}; } };
-/** A new calendar's or card's pages from the photographs picked: a calendar's months take them in order and its cover the thirteenth
- *  (or the first again), with the year on it; a card's front takes the first, the rest starts empty with room to write. */
-function startPages(kind: Kind, size: string, ids: number[], start: string): ZinePage[] {
-  const blank = (body = ''): ZinePage => ({ layout: 'blank', photos: [], text: { on: true, body, pos: 'middle', font: 'serif' } });
-  if (kind === 'calendar') return [{ layout: 'one', photos: [ids[12] ?? ids[0] ?? null], text: { on: true, body: start.slice(0, 4), pos: 'bottom', font: 'serif' } }, ...Array.from({ length: 12 }, (_, i): ZinePage => ({ layout: 'one', photos: [ids[i] ?? null] }))];
-  return [{ layout: 'one', photos: [ids[0] ?? null] }, ...(isFolded(size) ? [{ layout: 'blank', photos: [] } as ZinePage, blank(), { layout: 'blank', photos: [] } as ZinePage] : [blank()])];
-}
+type ZineRow = { id: number; kind: Kind; colour: string; name: string; page_size: PageSize; margin: number; pages: string; page_count: number; candidates: string; stage: Stage; created_at: string; updated_at: string };
 const readPages = (s: string): ZinePage[] => { try { const p = parsePages(JSON.parse(s)); return typeof p === 'string' ? [] : p; } catch { return []; } };
 const readIds = (s: string): number[] => { try { const v = JSON.parse(s); return Array.isArray(v) ? v.filter((id) => Number.isInteger(id) && id > 0) : []; } catch { return []; } };
 /** Photograph numbers from a request: whole and positive, each once, at most `max`; null when it is not a list. */
@@ -328,7 +232,7 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
   const dto = (z: ZineRow) => {
     const pages = readPages(z.pages), ids = readIds(z.candidates);
     const live = ids.length ? new Set((db.prepare(`SELECT id FROM photos WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as { id: number }[]).map((r) => r.id)) : new Set<number>();
-    return { id: z.id, kind: z.kind, colour: z.colour, name: z.name, pageSize: z.page_size, margin: z.margin, pages, pageCount: z.page_count, options: readOptions(z.options), candidates: ids.filter((id) => live.has(id)), printedCount: printedPages(pages, z.page_count, z.kind).length, coverId: pages.flatMap((p) => p.photos).find((id) => id != null) ?? (z.kind === 'set' ? ids.find((id) => live.has(id)) ?? null : null), stage: z.stage ?? 'progress', createdAt: z.created_at, updatedAt: z.updated_at };
+    return { id: z.id, kind: z.kind, colour: z.colour, name: z.name, pageSize: z.page_size, margin: z.margin, pages, pageCount: z.page_count, candidates: ids.filter((id) => live.has(id)), printedCount: printedPages(pages, z.page_count, z.kind).length, coverId: pages.flatMap((p) => p.photos).find((id) => id != null) ?? (z.kind === 'set' ? ids.find((id) => live.has(id)) ?? null : null), stage: z.stage ?? 'progress', createdAt: z.created_at, updatedAt: z.updated_at };
   };
   const get = (id: unknown) => db.prepare('SELECT * FROM zines WHERE id = ?').get(num(id)) as ZineRow | undefined;
   const name = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 120) : null);
@@ -337,22 +241,19 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
   app.post('/api/zines', async (req, rep) => {
     const b = (req.body ?? {}) as Row;
     const kind = b.kind === undefined ? 'zine' : b.kind;
-    if (!KINDS.includes(kind as Kind)) return rep.code(400).send({ error: 'Make a zine, a carousel, a notebook, a calendar, a card or a set.' });
-    const carousel = kind === 'carousel', notebook = kind === 'notebook';
+    if (!KINDS.includes(kind as Kind)) return rep.code(400).send({ error: 'Make a zine, a carousel or a set.' });
+    const carousel = kind === 'carousel';
     const count = kind !== 'zine' ? 0 : b.pageCount === undefined ? 8 : b.pageCount;
     if (kind === 'zine' && !PAGE_COUNTS.includes(count as 8)) return rep.code(400).send({ error: 'A zine has 8, 16 or 24 pages.' });
-    const size = b.pageSize === undefined ? ({ carousel: '4:5', notebook: 'a6', zine: 'a3-fold', calendar: 'a4', card: 'postcard', set: 'a5' } as Record<Kind, string>)[kind as Kind] : b.pageSize;
+    const size = b.pageSize === undefined ? ({ carousel: '4:5', zine: 'a3-fold', set: 'a5' } as Record<Kind, string>)[kind as Kind] : b.pageSize;
     if (typeof size !== 'string' || !sizeOk(kind as Kind, size)) return rep.code(400).send({ error: sizeError(kind as Kind) });
     if (SHEETS[size as PageSize] && count !== 8) return rep.code(400).send({ error: 'A zine folded from one sheet has 8 pages.' });
     // The chosen photographs become candidates to lay out, as in a composition. A zine's pages start empty; a carousel starts with one
-    // slide a photograph, in the order they were picked, since that order is usually the point. So does a notebook, a page pair a photograph.
-    const opts = b.options === undefined ? {} : parseOptions(b.options);
-    if (typeof opts === 'string') return rep.code(400).send({ error: opts });
-    if (kind === 'calendar') opts.start ??= defaultStart();
+    // slide a photograph, in the order they were picked, since that order is usually the point. A set has no pages, only its photographs.
     const ids = parseIds(b.photoIds) ?? [];
-    const pages = carousel || notebook ? ids.slice(0, carousel ? MAX_SLIDES : MAX_PAGES).map((id): ZinePage => ({ layout: 'one', photos: [id] })) : kind === 'zine' ? emptyPages(count as number) : kind === 'set' ? [] : startPages(kind as Kind, size, ids, opts.start ?? '');
+    const pages = carousel ? ids.slice(0, MAX_SLIDES).map((id): ZinePage => ({ layout: 'one', photos: [id] })) : kind === 'zine' ? emptyPages(count as number) : [];
     const now = new Date().toISOString();
-    const id = Number(db.prepare('INSERT INTO zines(kind, name, page_size, margin, pages, page_count, candidates, options, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(kind, name(b.name) ?? `Untitled ${kind}`, size, carousel ? 5 : 6, JSON.stringify(pages), count, JSON.stringify(ids), JSON.stringify(opts), now, now).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO zines(kind, name, page_size, margin, pages, page_count, candidates, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)').run(kind, name(b.name) ?? `Untitled ${kind}`, size, carousel ? 5 : 6, JSON.stringify(pages), count, JSON.stringify(ids), now, now).lastInsertRowid);
     return rep.code(201).send(dto(get(id)!));
   });
   app.get('/api/zines/:id', async (req, rep) => { const z = get((req.params as Row).id); return z ? dto(z) : notFound(rep); });
@@ -372,24 +273,18 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
       const p = parsePages(b.pages);
       if (typeof p === 'string') return rep.code(400).send({ error: p });
       if (z.kind === 'set' && p.length) return rep.code(400).send({ error: 'A set has no pages, only its photographs.' });
-      if (z.kind === 'notebook' && p.some((x) => x.layout !== 'one')) return rep.code(400).send({ error: 'A notebook page holds one photograph.' });
-      if ((z.kind === 'calendar' || z.kind === 'card') && p.some((x) => x.layout === 'spread')) return rep.code(400).send({ error: `A ${z.kind} has no spreads.` });
       set.pages = JSON.stringify(p);
     }
     if (b.pageCount !== undefined) { if (z.kind !== 'zine' || !PAGE_COUNTS.includes(b.pageCount as 8)) return rep.code(400).send({ error: 'A zine has 8, 16 or 24 pages.' }); set.page_count = b.pageCount as number; }
-    if (b.options !== undefined) { if (z.kind !== 'calendar') return rep.code(400).send({ error: 'Only a calendar has options.' }); const o = parseOptions(b.options); if (typeof o === 'string') return rep.code(400).send({ error: o }); set.options = JSON.stringify({ ...readOptions(z.options), ...o }); }
     if (b.candidates !== undefined) { const c = parseIds(b.candidates); if (!c) return rep.code(400).send({ error: 'List the candidates by photograph number.' }); set.candidates = JSON.stringify(c); }
     // Adding photographs (from Add to… Zine) puts them at the end of the candidates.
     if (b.addCandidates !== undefined) { const c = parseIds(b.addCandidates); if (!c) return rep.code(400).send({ error: 'List the photographs by number.' }); set.candidates = JSON.stringify([...new Set([...readIds(set.candidates ?? z.candidates), ...c])].slice(0, MAX_CANDIDATES)); }
     const next = { ...z, ...set, updated_at: new Date().toISOString() };
     if (next.kind === 'carousel' && printedPages(readPages(next.pages), 0, 'carousel').length > MAX_SLIDES) return rep.code(400).send({ error: `A carousel holds ${MAX_SLIDES} slides.` });
-    // A calendar or card always has the same pages; a card changed between postcard and folded comes with its new pages.
-    const fixed = fixedPages(next.kind, next.page_size);
-    if (fixed && readPages(next.pages).length !== fixed) return rep.code(400).send({ error: next.kind === 'calendar' ? 'A calendar has a cover and twelve months.' : isFolded(next.page_size) ? 'A folded card has a front, an inside left and right, and a back. Send its pages with the size.' : 'A postcard has a front and a back. Send its pages with the size.' });
     if (SHEETS[next.page_size] && next.page_count !== 8) return rep.code(400).send({ error: 'A zine folded from one sheet has 8 pages.' });
     if (next.page_count && printedPages(readPages(next.pages), next.page_count).length > next.page_count)
       return rep.code(400).send({ error: `That needs more than ${next.page_count} pages. Remove a page, or choose more pages.` });
-    db.prepare('UPDATE zines SET name = ?, page_size = ?, margin = ?, colour = ?, pages = ?, page_count = ?, candidates = ?, options = ?, stage = ?, updated_at = ? WHERE id = ?').run(next.name, next.page_size, next.margin, next.colour, next.pages, next.page_count, next.candidates, next.options ?? '{}', next.stage ?? 'progress', next.updated_at, z.id);
+    db.prepare('UPDATE zines SET name = ?, page_size = ?, margin = ?, colour = ?, pages = ?, page_count = ?, candidates = ?, stage = ?, updated_at = ? WHERE id = ?').run(next.name, next.page_size, next.margin, next.colour, next.pages, next.page_count, next.candidates, next.stage ?? 'progress', next.updated_at, z.id);
     return dto(next);
   });
   app.delete('/api/zines/:id', async (req, rep) => {
@@ -413,24 +308,12 @@ export function registerZines(app: FastifyInstance, x: Ctx) {
   });
   app.get('/api/zines/:id/pdf', async (req, rep) => {
     const z = get((req.params as Row).id);
-    if (!z || !['zine', 'calendar', 'card'].includes(z.kind)) return notFound(rep);
+    if (!z || z.kind !== 'zine') return notFound(rep);
     const pages = readPages(z.pages), printed = printedPages(pages, z.page_count);
     const file = fileOf(), bg = `#${z.colour ?? 'ffffff'}`;
     const [mmW, mmH] = SIZES[z.page_size] ?? SIZES.a5;
     const send = (pdf: Buffer) => rep.type('application/pdf').header('Content-Disposition', `attachment; filename="${safeName(z)}.pdf"`).header('Cache-Control', 'no-store').send(pdf);
-    const W = px(mmW), H = px(mmH), pt = (mm: number) => (mm / 25.4) * 72;
-    if (z.kind === 'calendar') {
-      const opts = readOptions(z.options), out = [];
-      for (const [i, p] of pages.entries()) out.push({ data: await renderCalendarPage(i, p, z.page_size, z.margin, file, bg, opts), w: W, h: H });
-      return send(pdfOf(out, pt(mmW), pt(mmH)));
-    }
-    if (z.kind === 'card') {
-      const face = (i: number) => (pages[i] ? renderPage({ layout: pages[i].layout, photos: pages[i].photos, entry: i }, z.page_size, z.margin, file, bg, pages[i]) : renderPage({ layout: 'blank', photos: [], entry: null }, z.page_size, z.margin, file, bg));
-      if (!isFolded(z.page_size)) return send(pdfOf([{ data: await face(0), w: W, h: H }, { data: await renderPostcardBack(pages[1] ?? { layout: 'blank', photos: [] }, z.page_size, bg), w: W, h: H }], pt(mmW), pt(mmH)));
-      // A folded card on two sheets, printed on both sides (flip on the short edge): outside [back | front], inside [left | right].
-      const sheets = [await sideBySide(await face(3), await face(0), W, H, true), await sideBySide(await face(1), await face(2), W, H, false)];
-      return send(pdfOf(sheets, pt(mmW * 2), pt(mmH)));
-    }
+    const pt = (mm: number) => (mm / 25.4) * 72;
     // shortcut: the whole PDF is built in memory (about 1 MB a page at 300 dpi); stream it page by page if zines grow past ~200 pages.
     const jpegs = [];
     for (const p of printed) jpegs.push({ data: await renderPage(p, z.page_size, z.margin, file, bg, p.entry != null ? pages[p.entry] : undefined), w: px(mmW), h: px(mmH) });
