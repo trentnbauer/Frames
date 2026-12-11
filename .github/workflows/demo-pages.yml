@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment-retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -51,5 +51,13 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist-demo
+      # The artifact list sometimes lags the upload by a few seconds ("No artifacts named
+      # github-pages were found"), so give it one delayed retry.
       - id: deployment
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+      - id: deployment-retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v5
