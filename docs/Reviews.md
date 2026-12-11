@@ -16,7 +16,7 @@ Starting a review from a photoshoot reviews that photoshoot's photographs, rathe
 
 **To do** offers one-at-a-time and list views for missing/awaiting subjects, tags, places, descriptions and other configured tasks. AI suggestions are identified separately, and acceptance/removal controls should not be confused with the ✦ provenance marker. Skipping a photo does not delete it. To do can also provide candidates to a composition.
 
-Every one-at-a-time To do card, on desktop and phones, has a red **Remove…** next to **Skip**. After you confirm, the photo goes to Recently removed for 30 days (restore it there) and the next photo is shown. The original file is not touched, and a photo in a protected shoot is not removed.
+Every one-at-a-time To do card, on desktop and phones, has a red **Remove…** next to **Skip**. After you confirm, the photo goes to Recently removed for 30 days (restore it there) and the next photo is shown. The original file is not touched. A photo in a protected shoot can't be removed, so its card shows **Hide** instead, with a link to the shoot: Hide takes the photo off To do for good, and it stays in your library.
 
 On a phone, To do shows the same total as the desktop, and each row counts every photograph missing that thing. Opening a row still walks through the photographs it is first in line for. In Statistics, "In compositions" counts photographs chosen for a print, not every candidate.
 

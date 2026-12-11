@@ -26,4 +26,9 @@ describe('To do: remove the photo', () => {
     expect(html).toMatch(/>Skip<\/span><button[^>]*title="Move to Recently removed"[^>]*color:var\(--danger\)[^>]*>.*Warning.*Remove…<\/button>/);
     expect(todo({ removeTodo: () => {}, tReject: () => {}, tSaveLabel: 'Accept' })).toContain('Remove…');
   });
+  it('shows Hide in its place for a photo in a protected shoot', () => {
+    const html = todo({ removeTodo: null, hideTodo: <button>Hide</button> });
+    expect(html).toContain('>Hide</button>');
+    expect(html).not.toContain('Remove…');
+  });
 });

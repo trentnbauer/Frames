@@ -47,6 +47,19 @@ describe('the To do list', () => {
     expect(items.find((i) => i.key === 'ai-description')).toBeUndefined();
   });
 
+  it('leaves out a photograph hidden from To do, everywhere it is counted', async () => {
+    const id = await idOf('b.jpg');
+    const before = (await A.get('/api/todo')).body;
+    expect(before.items.some((i: any) => i.ids?.includes(id))).toBe(true);
+    expect((await A.post('/api/todo/hide', { id })).body).toEqual({ hidden: true });
+    const after = (await A.get('/api/todo')).body;
+    expect(after.items.some((i: any) => i.ids?.includes(id))).toBe(false);
+    expect(after.total).toBe(before.total - 1);
+    expect(((await A.get('/api/todo/walk')).body.photos as any[]).map((p) => p.id)).not.toContain(id);
+    expect((await A.post('/api/todo/hide', { id: 999999 })).status).toBe(404);
+    env.db.prepare("DELETE FROM dismissed WHERE kind = 'todo'").run();
+  });
+
   it('does not count a photograph that is missing from the library', async () => {
     const id = await idOf('b.jpg');
     env.db.prepare('UPDATE photos SET missing = 1 WHERE id = ?').run(id);

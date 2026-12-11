@@ -18,6 +18,8 @@ const SAMPLE = 24;
  */
 export function registerTodo(app: FastifyInstance, x: Ctx) {
   const { db, all, one, num } = x;
+  /** Photographs hidden from To do (the Hide button on one in a protected shoot, which cannot be removed). */
+  const hidden = () => new Set((all("SELECT photo_id FROM dismissed WHERE kind = 'todo'") as Row[]).map((r) => r.photo_id as number));
 
   /**
    * What each photograph still needs, for the one-at-a-time view: its tags (a suggestion to approve, or none yet), its place,
@@ -27,12 +29,14 @@ export function registerTodo(app: FastifyInstance, x: Ctx) {
   type Need = { tags: boolean; place: boolean; desc: boolean; camera: boolean; lens: boolean };
   const needs = (): { id: number; need: Need }[] => {
     const on = new Set(loadSettings(db).todoReasons);
+    const gone = hidden();
     const rows = all(`SELECT p.id, p.place, p.description, p.ai_json, p.ai_status, p.camera, p.lens,
       EXISTS (SELECT 1 FROM tags t WHERE t.photo_id = p.id AND t.source = 'ai' AND t.accepted = 0) AS pend,
       EXISTS (SELECT 1 FROM tags t WHERE t.photo_id = p.id AND t.kind = 'tag' AND t.accepted = 1) AS hasTag
       FROM photos p WHERE p.missing = 0 ORDER BY p.id DESC`) as Row[];
     const out: { id: number; need: Need }[] = [];
     for (const r of rows) {
+      if (gone.has(r.id as number)) continue;
       const tags = (!!r.pend && on.has('tags')) || (on.has('tags') && !r.hasTag);
       const lens = on.has('lens') && !String(r.lens ?? '').trim();
       const camera = on.has('camera') && !String(r.camera ?? '').trim();
@@ -49,7 +53,8 @@ export function registerTodo(app: FastifyInstance, x: Ctx) {
     const st = loadSettings(db);
     const on = new Set(st.todoReasons);
     const items: TodoItem[] = [];
-    const ids = (sql: string): number[] => (all(sql) as Row[]).map((r) => r.id as number);
+    const gone = hidden();
+    const ids = (sql: string): number[] => (all(sql) as Row[]).map((r) => r.id as number).filter((id) => !gone.has(id));
     const add = (key: string, title: string, detail: string, list: number[], link?: string) => {
       if (list.length) items.push({ key, title, detail, count: list.length, photoIds: list.slice(0, SAMPLE), ids: list.slice(0, 2000), link });
     };
@@ -144,6 +149,13 @@ export function registerTodo(app: FastifyInstance, x: Ctx) {
       return { accepted: n };
     }
     return rep.code(400).send({ error: 'kind must be tags or description' });
+  });
+
+  app.post('/api/todo/hide', async (req, rep) => {
+    const id = num(((req.body ?? {}) as Row).id);
+    if (!one('SELECT 1 x FROM photos WHERE id = ?', id)) return rep.code(404).send({ error: 'Not found' });
+    db.prepare("INSERT OR IGNORE INTO dismissed(kind, photo_id) VALUES('todo', ?)").run(id);
+    return { hidden: true };
   });
 
   app.get('/api/todo', async () => {

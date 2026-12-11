@@ -15,6 +15,7 @@ import { TASKS, buildTasks, taskMeta, unacceptedAiTags, type TaskKey } from '../
 import { usePhoneWidth } from '../usePhoneWidth';
 import { MobileTodoList } from '../mobile/TodoList';
 import { OrphanTodo } from '../desktop/OrphanTodo';
+import { Lock } from '../desktop/parts';
 
 type Todo = { total: number; items: { key: string; count: number; ids?: number[] }[] };
 type MapHit = { name: string; address: string; kind?: string; suburb?: string; city?: string; lat?: number; lon?: number };
@@ -159,6 +160,14 @@ function TodoTasks() {
     if (res && !res.removed) { void confirmAction('This photo is in a protected shoot. Turn off protection to remove it.', { confirm: 'OK' }); return; }
     if (res) { skip(); refreshSummary(); reload(); }
   };
+  // A photograph in a protected shoot cannot be removed, so it can only be hidden from To do (it stays in the library).
+  const hide = async () => { if (!p) return; await api('/todo/hide', { body: { id: p.id } }); skip(); reload(); };
+  const hideTodo = shoot?.protected ? (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginLeft: 20, marginRight: r === 'ai-desc' ? 0 : 'auto' }}>
+      <button type="button" onClick={hide} title="Take this photo off To do" style={{ alignSelf: 'flex-start', height: 28, padding: '0 4px', fontSize: 14, color: 'var(--text2)' }}>Hide</button>
+      <span className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, padding: '0 4px' }}><Lock size={12} />In a protected shoot · <a href={`/shoots/${shoot.id}`} onClick={(e) => { e.preventDefault(); nav(`/shoots/${shoot.id}`); }} style={{ color: 'inherit', textDecoration: 'underline' }}>{shoot.name}</a></span>
+    </div>
+  ) : null;
   const reject = async () => { if (!p) return; await api(`/photos/${p.id}`, { method: 'PATCH', body: { rejectAiDescription: true } }); setDone((d) => d + 1); skip(); reload(); };
   const camMissing = cam.filter((x) => !x).length;
   const meta = taskMeta(r!)!;
@@ -181,7 +190,7 @@ function TodoTasks() {
     tDesc: desc, onDesc: (e: React.ChangeEvent<HTMLTextAreaElement>) => setDesc(e.target.value), tDescHint: 'Describe the photograph in a sentence', useDesc: r === 'ai-desc' ? null : () => { const sg = p?.aiSuggestion?.description; if (sg) setDesc(sg); },
     tDescLabel: r === 'ai-desc' ? '✦ Suggested description' : 'Description', tSaveLabel: r === 'ai-desc' ? 'Accept' : 'Save & next', tReject: r === 'ai-desc' ? reject : null,
     addTag: (name: string) => tagAct(name, 'tag', 'accept'),
-    skipTodo: skip, saveTodo: () => save(), removeTodo: remove,
+    skipTodo: skip, saveTodo: () => save(), removeTodo: hideTodo ? null : remove, hideTodo,
   };
   return frame(
     <>
