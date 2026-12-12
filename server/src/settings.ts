@@ -2,7 +2,7 @@ import { getSetting, setSetting, type DB } from './db.js';
 import { INTERVAL_OPTIONS } from './schedule.js';
 import { cleanGear, NO_GEAR, type Gear } from './gear.js';
 import { PREVIEW_QUALITIES, PREVIEW_SIZES, runtime } from './policy.js';
-import { aiType, BadSetting, getSource, isReady, whyNotReady } from './aisources.js';
+import { aiType, BadSetting, getSource, isReady, loadShared, whyNotReady } from './aisources.js';
 
 export { BadSetting };
 
@@ -79,7 +79,10 @@ export function previewSpec(db: DB): { px: number; quality: number } {
 }
 
 export function loadSettings(db: DB): Settings {
-  const s = { ...DEFAULT_SETTINGS, ...getSetting<Partial<Settings>>(db, 'settings', {}) };
+  const stored = getSetting<Partial<Settings>>(db, 'settings', {});
+  const s = { ...DEFAULT_SETTINGS, ...stored };
+  // A member who has never chosen an AI starts on the first ready shared one; choosing "off" stores '' and is respected.
+  if (stored.aiActive === undefined) s.aiActive = loadShared(db).find(isReady)?.id ?? '';
   const src = s.aiActive ? getSource(db, s.aiActive) : undefined;
   s.ai = src && isReady(src) ? (aiType(src.type)!.local ? 'local' : 'external') : 'off';
   return s;

@@ -130,6 +130,18 @@ describe('idle jobs and shared AI first', () => {
     expect(done).toBe(true);
     await A.put('/api/admin/instance', { heavyJobs: 'always' });
   });
+  it('a member who never chose an AI starts on the ready shared one; choosing off is kept', async () => {
+    const { saveSources } = await import('./aisources.js');
+    const { loadSettings } = await import('./settings.js');
+    const sys = (env.db as unknown as { sys: import('./db.js').DB }).sys;
+    env.db.prepare("DELETE FROM settings WHERE key = 'settings'").run();
+    saveSources(sys, [{ id: 'shared', type: 'ollama', name: 'Shared', endpoint: 'http://y', model: 'm', embedModel: '', ack: false } as never]);
+    expect(loadSettings(env.db)).toMatchObject({ aiActive: 'shared', ai: 'local' });
+    await A.put('/api/ai/active', { id: '' });
+    expect(loadSettings(env.db)).toMatchObject({ aiActive: '', ai: 'off' });
+    saveSources(sys, []);
+    env.db.prepare("DELETE FROM settings WHERE key = 'settings'").run();
+  });
   it('puts shared AIs first for a person with no order of their own, when asked', async () => {
     const { loadJobs } = await import('./aiJobs.js');
     const { saveSources } = await import('./aisources.js');
