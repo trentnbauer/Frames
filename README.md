@@ -11,6 +11,13 @@ A self-hosted photo archive for organising shoots, reviewing photographs over ti
 - Share selected work or publish a portfolio.
 - Manage gear and wishlists, with separate libraries for multiple people and optional AI tools.
 
+## Screenshots
+
+![Home](docs/screenshots/home.webp)
+
+| ![Library](docs/screenshots/photos.webp) | ![Compositions](docs/screenshots/compositions.webp) | ![Planning a wall of prints](docs/screenshots/composition.webp) |
+|---|---|---|
+
 ## Quick start
 
 Save [docker-compose.minimal.yml](docker-compose.minimal.yml), place your photos in a `photos` folder beside it, then run:
