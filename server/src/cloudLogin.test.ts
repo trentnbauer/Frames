@@ -74,5 +74,13 @@ describe('sign in with the cloud services’ own app', () => {
     const s2 = await start();
     const no = await call('GET', `/auth/callback/dbx?code=abc&state=${s2.state}`, undefined, s2.headers);
     expect(no.status).toBe(403); // not on the allowed list
+    // Dropbox lets several accounts share one email: the account ID, never the email, says whose library it is.
+    (globalThis as any).__dbxWho = { account_id: 'dbid:CCC', email: 'dee@x.test' };
+    const s3 = await start();
+    expect((await call('GET', `/auth/callback/dbx?code=abc&state=${s3.state}`, undefined, s3.headers)).status).toBe(302);
+    const ids = (sub: string) => (sys.prepare("SELECT id FROM users WHERE provider = 'dbx' AND sub = ?").all(sub) as { id: number }[]).map((r) => r.id);
+    expect(ids('dbid:AAA')).toHaveLength(1);
+    expect(ids('dbid:CCC')).toHaveLength(1);
+    expect(ids('dbid:CCC')[0]).not.toBe(ids('dbid:AAA')[0]);
   });
 });
