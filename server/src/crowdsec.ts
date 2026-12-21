@@ -102,7 +102,8 @@ const family = (ip: string) => (net.isIP(ip) === 6 ? 'ipv6' : 'ipv4');
 async function lapi(c: CrowdsecCfg, path: string, init: RequestInit & { timeout?: number }, as: 'bouncer' | 'machine' = 'bouncer'): Promise<unknown> {
   let r: Response;
   try {
-    r = await fetch(new URL(path, c.lapiUrl), { ...init, redirect: 'error', signal: AbortSignal.timeout(init.timeout ?? 5000) });
+    // CrowdSec 1.8 refuses a machine sign-in whose User-Agent is not "name/version" (Node's default is just "node"), answering 401.
+    r = await fetch(new URL(path, c.lapiUrl), { ...init, headers: { 'user-agent': `Frames/${process.env.APP_VERSION || 'dev'}`, ...(init.headers as Record<string, string>) }, redirect: 'error', signal: AbortSignal.timeout(init.timeout ?? 5000) });
   } catch (e) {
     throw new Error((e as Error).name === 'TimeoutError' ? 'CrowdSec did not answer in time.' : `Could not reach CrowdSec at ${c.lapiUrl}.`);
   }
