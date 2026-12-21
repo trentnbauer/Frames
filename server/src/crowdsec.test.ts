@@ -62,7 +62,8 @@ beforeAll(async () => {
       }
       if (req.method === 'POST' && u.pathname === '/v1/watchers/login') {
         const j = JSON.parse(b);
-        return j.machine_id === 'frames' && j.password === PASS ? send(200, { code: 200, expire: new Date(Date.now() + 3600_000).toISOString(), token: JWT }) : send(401, { code: 401, message: 'incorrect Username or Password' });
+        // The real CrowdSec 1.8 answers 401 to a User-Agent that is not name/version, such as Node's bare "node".
+        return j.machine_id === 'frames' && j.password === PASS && /^[\w.-]+\/\S+/.test(String(req.headers['user-agent'] ?? '')) ? send(200, { code: 200, expire: new Date(Date.now() + 3600_000).toISOString(), token: JWT }) : send(401, { code: 401, message: 'incorrect Username or Password' });
       }
       if (!machine) return send(401, { message: 'token required' });
       if (req.method === 'POST' && u.pathname === '/v1/alerts') {

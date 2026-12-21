@@ -115,7 +115,15 @@ export function useSignin(ctx: Ctx): Section {
   const saveTs = async (body: object, ok: string) => { await act(ctx, () => api('/admin/turnstile', { method: 'PUT', body }), ok); ts.reload(); };
   const cs = useApi<Cs>('/admin/crowdsec');
   const saveCs = async (body: object, ok: string) => { await act(ctx, () => api('/admin/crowdsec', { method: 'PUT', body }), ok); cs.reload(); };
-  const testCs = async () => { try { const r = await api<{ bouncer: string; machine: string | null }>('/admin/crowdsec/test', { body: {} }); ctx.toast(r.bouncer || r.machine || (r.machine === null ? 'The bouncer key works' : 'The bouncer key and the machine both work')); } catch (e) { ctx.toast(msg(e)); } };
+  const [csTest, setCsTest] = useState<{ ok: boolean; text: string } | null>(null);
+  const testCs = async () => {
+    setCsTest({ ok: true, text: 'Testing…' });
+    try {
+      const r = await api<{ bouncer: string; machine: string | null }>('/admin/crowdsec/test', { body: {} });
+      const bad = [r.bouncer, r.machine].filter(Boolean).join(' ');
+      setCsTest(bad ? { ok: false, text: bad } : { ok: true, text: r.machine === null ? 'The bouncer key works.' : 'The bouncer key and the machine both work.' });
+    } catch (e) { setCsTest({ ok: false, text: msg(e) }); }
+  };
   const reload = () => { a.reload(); inst.reload(); ts.reload(); cs.reload(); };
   const put = async (body: object) => { await act(ctx, () => api('/admin/instance', { method: 'PUT', body })); inst.reload(); };
   const i = inst.data;
@@ -168,7 +176,7 @@ export function useSignin(ctx: Ctx): Section {
         { id: 'csAppsec', t: 'text', label: 'AppSec address', hint: 'Optional: CrowdSec’s web application firewall. Each request (its address, headers and a JSON body, never the sign-in cookie) is checked by it first. Leave empty not to use it. If it does not answer within a second the request goes through.', dep: 'csOn', value: cs.data?.appsecUrl ?? '', ph: 'http://crowdsec:7422', set: (v: string) => void saveCs({ appsecUrl: v }, v.trim() ? 'AppSec address saved' : 'AppSec is off') },
         { id: 'csLog', t: 'toggle', label: 'Write an access log for CrowdSec', hint: 'One line per request, in the nginx format, to the container’s log. Point CrowdSec at it (Docker source, label type: nginx) and its web scenarios can ban scanners and crawlers. Share-link tokens and sign-in codes are left out.', dep: 'csOn', value: !!cs.data?.accessLog, set: (v: boolean) => void saveCs({ accessLog: v }, v ? 'Access log on' : 'Access log off') },
         { id: 'csFail', t: 'select', label: 'If CrowdSec cannot be reached', hint: 'Blocking everyone is safer but means an outage of CrowdSec is an outage of Frames. Your own network is always let in.', dep: 'csOn', opts: ['Let people in', 'Block everyone'], value: cs.data?.failure === 'ban' ? 'Block everyone' : 'Let people in', set: (v: string) => void saveCs({ failure: v === 'Block everyone' ? 'ban' : 'pass' }, 'Saved') },
-        { id: 'csTest', t: 'button', label: 'Test connection', hint: 'Checks the address, the bouncer key and, if set, the machine.', meta: 'Test', act: () => void testCs() },
+        { id: 'csTest', t: 'button', label: 'Test connection', hint: <>Checks the address, the bouncer key and, if set, the machine.{csTest && <div style={{ marginTop: 4, color: csTest.ok ? 'var(--text2)' : 'var(--danger)' }}>{csTest.text}</div>}</>, meta: 'Test', act: () => void testCs() },
         { id: 'csList', t: 'link', label: 'Blocked addresses', hint: 'See who is blocked, block an address or range, and unblock.' + streamLine(cs.data), meta: 'Open', act: () => ctx.modal(<BlockedAddresses ctx={ctx} cs={cs.data} />) },
       ] },
       { title: 'Access control', rows: [
