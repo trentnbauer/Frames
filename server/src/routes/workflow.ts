@@ -15,11 +15,11 @@ export function registerWorkflow(app: FastifyInstance, x: Ctx) {
     const days = (req.body as Row).days;
     if (!Number.isInteger(days) || days < 1 || days > 365) throw new WorkflowError('Choose 1 to 365 recovery days.');
     setSetting(db, 'recoveryPrefs', { days });
-    pruneRecovery(db);
+    pruneRecovery(db, x.cfg.dataDir);
     return { days };
   });
   app.get('/api/recovery', async () => {
-    pruneRecovery(db);
+    pruneRecovery(db, x.cfg.dataDir);
     return all('SELECT id,title,file,removed_at, snapshot FROM photo_recovery ORDER BY id DESC LIMIT 500').map((row) => {
       const data = JSON.parse(row.snapshot);
       return {
@@ -29,12 +29,13 @@ export function registerWorkflow(app: FastifyInstance, x: Ctx) {
         removedAt: row.removed_at,
         expiresAt: new Date(Date.parse(row.removed_at) + recoveryDays(db) * 86400000).toISOString(),
         originalAvailable: fs.existsSync(data.photo.path),
+        deletesFile: data.deleteFile === true,
         reviews: data.children.reviews.length,
       };
     });
   });
   app.get('/api/recovery/:id/thumb', async (req, rep) => {
-    pruneRecovery(db);
+    pruneRecovery(db, x.cfg.dataDir);
     const row = one('SELECT thumb FROM photo_recovery WHERE id=?', num((req.params as Row).id));
     if (!row?.thumb) return notFound(rep);
     return rep.header('Cache-Control', 'private, no-store').type('image/jpeg').send(row.thumb);
@@ -55,13 +56,13 @@ export function registerWorkflow(app: FastifyInstance, x: Ctx) {
       if (current !== snapshot.photo.hash)
         throw new WorkflowError('The original file has changed. Recovery cannot attach old ratings to a different photograph.', 409);
     }
-    const restored = restoreRemoval(db, id);
+    const restored = restoreRemoval(db, id, x.cfg.dataDir);
     const ready = restored.missing ? false : await processPhoto(db, x.cfg, restored.id, restored.path, { derivsOnly: true });
     syncPhotoGear(db, restored.id);
     return { id: restored.id, missing: restored.missing, previewReady: ready };
   });
   app.get('/api/changes', async () => {
-    pruneRecovery(db);
+    pruneRecovery(db, x.cfg.dataDir);
     return all('SELECT id,label,created_at,undone_at FROM change_journal ORDER BY id DESC LIMIT 100').map((row) => ({
       id: row.id,
       label: row.label,

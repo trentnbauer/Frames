@@ -1,6 +1,6 @@
 import { bindOwner, OWNER_ID } from './users.js';
 import { getSetting, openSecret, setSetting, type DB } from './db.js';
-import type { AuthConfig } from './auth.js';
+import { allowedList, loadAuth, type AuthConfig } from './auth.js';
 import { friendlyEntries, pathEntries, readFriendly, readPathVars } from './envFlat.js';
 
 /**
@@ -170,6 +170,8 @@ export function buildEnvFile(sys: DB, ownerDb: DB, opts: { version?: string; dat
     const { entries, rest } = friendlyEntries(scope, settings);
     lines.push('', `# ${title}`, ...entries.map(([k, t]) => note(k, t)), ...pathEntries(prefix, rest).map(([k, t]) => note(k, t)));
   };
-  section('The server’s settings: sign-in, the tunnel, the privacy page, cloud storage providers and the AIs for everyone', SYSTEM_PREFIX, 'system', snapshot(sys));
+  const system = snapshot(sys);
+  if (system.auth) system.auth = { ...(system.auth as object), allow: [...new Set([...loadAuth(sys).allow, ...allowedList(sys)])] }; // so the people with an account are let in on a new server too
+  section('The server’s settings: sign-in, the tunnel, the privacy page, cloud storage providers and the AIs for everyone', SYSTEM_PREFIX, 'system', system);
   return lines.join('\n') + '\n';
 }

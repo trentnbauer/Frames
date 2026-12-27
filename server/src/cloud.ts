@@ -1,3 +1,4 @@
+import { awaitingDeletion } from './workflowCore.js';
 import { policyOf, runtime } from './policy.js';
 import { dirBytes } from './cache.js';
 import crypto from 'node:crypto';
@@ -423,7 +424,7 @@ export async function syncConnection(db: DB, cfg: AppCfg, id: string, opts: { un
   const copy = policyOf(sysDb ?? db); // the size and quality of a smaller copy, and the limits
   // Storage per person is for everything they hold, local and cloud together. Administrators are not limited.
   const quota = sysDb && !opts.unlimited ? copy.userQuotaGb * 1073741824 : 0; // 0: no limit
-  let used = quota ? Number((db.prepare('SELECT COALESCE(SUM(size_bytes), 0) n FROM photos WHERE missing = 0').get() as { n: number }).n) : 0;
+  let used = quota ? Number((db.prepare('SELECT COALESCE(SUM(size_bytes), 0) n FROM photos WHERE missing = 0').get() as { n: number }).n) + awaitingDeletion(db) : 0;
   const a = adapters[c0.provider];
   const u = urls(cfg, c0.provider);
   const h = http(db, cfg, c0);

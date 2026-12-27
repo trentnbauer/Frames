@@ -153,10 +153,10 @@ function TodoTasks() {
     if (answered) setDone((d) => d + 1);
     skip(); reload();
   };
-  // Removing is never "done": the photo just leaves the line and goes to Recently removed. Originals are not touched.
+  // Removing is never "done": the photo just leaves the line and goes to Recently removed.
   const remove = async () => {
-    if (!p || !await confirmAction('It goes to Recently removed for 30 days, where you can restore it. The original file is not touched.', { title: 'Remove this photo?', confirm: 'Remove', danger: true })) return;
-    const res = await api<{ removed: number }>('/photos/remove', { body: { ids: [p.id], originals: 'keep' } }).catch((e: Error) => { void confirmAction(`Not removed: ${e.message}`, { confirm: 'OK' }); return null; });
+    if (!p || !await confirmAction('It goes to Recently removed, where you can restore it. When its time there ends, Frames deletes its own copy of the file (an upload or a cloud copy). Files in your library folders and your cloud account aren’t touched.', { title: 'Remove this photo?', confirm: 'Remove', danger: true })) return;
+    const res = await api<{ removed: number }>('/photos/remove', { body: { ids: [p.id] } }).catch((e: Error) => { void confirmAction(`Not removed: ${e.message}`, { confirm: 'OK' }); return null; });
     if (res && !res.removed) { void confirmAction('This photo is in a protected shoot. Turn off protection to remove it.', { confirm: 'OK' }); return; }
     if (res) { skip(); refreshSummary(); reload(); }
   };

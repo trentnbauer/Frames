@@ -3,7 +3,7 @@
 With personal sign-in enabled, each person has their own photographs, shoots, reviews, compositions, shares, tags, AI/cloud settings, backups and portfolio. The owner's existing library stays in place; other libraries live under `data/users/<id>`.
 
 - **Admins** manage server configuration, access, members and recovery. **Members** work in their own library. **Guests** only open shared content and keep a Shared with you list; they have no library.
-- Administrators can invite people, change their role/folder, switch them off or delete their data under **Settings → Server → Members**. There must remain a regular administrator; the temporary emergency account does not count.
+- Administrators can invite people, change their role/folder, switch them off or delete their data under **Settings → Server → Members**. Every person needs an email address: the allowed list, and Cloudflare Access when you use it, are made from these accounts. There must remain a regular administrator; the temporary emergency account does not count.
 - Library folder mounts are read-only. Uploads and cloud-copied files live in the person's data directory. An account's folder under the library mount can be set by an administrator.
 - Signup/access rules determine who may create an account. Existing accounts and invited addresses remain subject to their role and disabled state.
 

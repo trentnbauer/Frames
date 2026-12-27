@@ -22,13 +22,12 @@ export function TunnelSettings() {
   const d = useApi<Data>('/tunnel');
   const logs = useApi<{ lines: string[] }>('/tunnel/logs');
   const [appUrl, setAppUrl] = useState('');
-  const [allow, setAllow] = useState('');
   const [account, setAccount] = useState('');
   const [apiToken, setApiToken] = useState('');
   const [help, setHelp] = useState<boolean | null>(null); // null: open while the account ID or the token is missing, folded once both are in
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [showLogs, setShowLogs] = useState(false);
-  useEffect(() => { if (d.data) { setAllow(d.data.allow.join('\n')); setAppUrl(d.data.appUrl); setAccount(d.data.accountId); } }, [d.data?.appUrl, d.data?.accountId, d.data?.allow.join('\n')]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (d.data) { setAppUrl(d.data.appUrl); setAccount(d.data.accountId); } }, [d.data?.appUrl, d.data?.accountId]); // eslint-disable-line react-hooks/exhaustive-deps
   // Keep the status fresh while this page is open.
   useEffect(() => { const t = setInterval(() => { d.reload(); if (showLogs) logs.reload(); }, 3000); return () => clearInterval(t); }, [showLogs]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!d.data) return <p className="empty">Loading…</p>;
@@ -42,7 +41,7 @@ export function TunnelSettings() {
     catch (e) { setMsg({ ok: false, text: (e as Error).message }); return false; }
   };
   // Why Access protection is ticked but not in place, in plain words.
-  const protectProblem = t.protect && !t.protectApplied ? (t.accessPeople === 0 ? 'Nobody is on the allowed list, so Cloudflare Access would let no one in. Add an email or a whole domain under Settings, Sign-in & access, and Frames sets it up.' : t.error || t.accessNote || 'Not set up yet: Frames applies it when you save, and again a few minutes after a problem.') : null;
+  const protectProblem = t.protect && !t.protectApplied ? (t.accessPeople === 0 ? 'Nobody with an account has an email address, so Cloudflare Access would let no one in. Add people under Settings, Members, and Frames sets it up.' : t.error || t.accessNote || 'Not set up yet: Frames applies it when you save, and again a few minutes after a problem.') : null;
   const run = () => (t.config.enabled ? api('/tunnel/stop', { body: {} }) : api('/tunnel/start', { body: {} })).then(() => d.reload()).catch((e: Error) => setMsg({ ok: false, text: e.message }));
 
   return (
@@ -100,20 +99,12 @@ export function TunnelSettings() {
         </SRow>
         {t.protectForced && <p className="muted" style={{ margin: '0 0 14px', fontSize: 12.5 }}>Invitation only is required while only people on the allowed list can sign in. Set Sign-in & access to “Anyone who signs in” to choose yourself. <a href="/settings?section=access" style={{ textDecoration: 'underline' }}>Change who is allowed in</a></p>}
         {!t.open && (
-          <SRow title="Members" hint={t.allow.length ? t.allow.join(', ') : 'Nobody on the allowed list yet.'} sub>
+          <SRow title="Members" hint={t.allow.length ? `From the accounts under Members: ${t.allow.join(', ')}` : 'Nobody yet. The list comes from the accounts under Members.'} sub>
             <Link to="/settings?section=people" className="ghost plain">Open Members →</Link>
           </SRow>
         )}
       </SCard>
       <p className="muted" style={{ fontSize: 12.5, maxWidth: 640, margin: '4px 0 0' }}>Either way, share links and portfolios stay public. Invitation only also adds <i>Cloudflare Access</i> as a sign-in method; choosing Open to everyone leaves the Access application in Cloudflare with a public (bypass) policy rather than deleting it. Needs the API token to have <i>Access: Apps and Policies, Edit</i> and, to add the sign-in method, <i>Access: Organizations, Identity Providers, and Groups, Read</i>. After Invitation only is set up, use <b>Test</b> under Settings, Sign-in & access (through the App URL) and turn on <b>Require sign-in</b> to sign people in from their Access login.</p>
-      {!t.open && (
-        <div style={{ marginTop: 12 }}>
-          <label className="muted" style={{ fontSize: 12.5 }}>Who is allowed in (one per line: an email, or a whole domain like @family.com)
-            <textarea className="area" rows={3} aria-label="Allowed people" style={{ maxWidth: 520, display: 'block', marginTop: 4, width: '100%' }} value={allow} onChange={(e) => setAllow(e.target.value)} />
-          </label>
-          <div style={{ marginTop: 8 }}><button className="ghost" disabled={allow.trim() === t.allow.join('\n')} onClick={() => save({ allow }, 'Allowed list saved.')}>Save the list</button></div>
-        </div>
-      )}
       {t.open && t.protect && <p role="alert" style={{ margin: '8px 0 0', fontSize: 13, color: 'var(--warn)' }}>Sign-in & access is set to “Anyone who signs in”, but this policy still only lets in the allowed list.</p>}
       {protectProblem && <p className="reason" role="alert" style={{ margin: '8px 0 0', fontSize: 13 }}>{protectProblem}</p>}
       {t.appOpen && <div className="banner" role="status" style={{ marginTop: 14 }}><span>Frames’ own sign-in is off, so anyone who can reach the App URL can use Frames. That is fine if you protect it in Cloudflare (Access, an IP rule); if not, turn on sign-in under Access.</span></div>}

@@ -89,7 +89,7 @@ export function MobileShoot() {
         </Sheet>
       )}
       {sheet === 'delete' && (
-        <Sheet title="Delete this shoot?" sub="Either way, your original files aren’t touched. Removed photos go to Recently removed, where you can restore them." onClose={() => setSheet(null)}>
+        <Sheet title="Delete this shoot?" sub="Removed photos go to Recently removed, where you can restore them. When their time there ends, Frames deletes its own copies of the files. Your library folders and cloud account aren’t touched." onClose={() => setSheet(null)}>
           <button onClick={() => remove('orphan')} style={{ height: 48, borderRadius: 999, boxShadow: 'inset 0 0 0 1px var(--outline)', fontSize: 15 }}>Delete shoot, keep photos</button>
           <button onClick={() => remove('delete')} style={{ ...primaryBtn, height: 48, background: 'var(--danger)', color: '#0d0d0d' }}>⚠ Delete shoot, remove photos from Frames</button>
           <button onClick={() => setSheet(null)} style={{ height: 44, fontSize: 14, color: 'var(--text2)' }}>Cancel</button>

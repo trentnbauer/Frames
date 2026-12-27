@@ -127,14 +127,30 @@ export function undoChange(db: DB, id: number) {
 }
 const snapshotTables = ['tags', 'reviews', 'portfolio_marks', 'removal_kept'];
 export const recoveryDays = (db: DB) => getSetting<{ days: number }>(db, 'recoveryPrefs', { days: 30 }).days;
-export function pruneRecovery(db: DB) {
+/** Frames' own files: uploads, and the copies made from a cloud account. Never a library folder, and never the cloud account itself. */
+const isOwnFile = (dataDir: string, file: string) => ['originals', 'cloud'].some((d) => path.resolve(file).startsWith(path.join(path.resolve(dataDir), d) + path.sep));
+/** Removed photographs whose file is deleted when their recovery period ends (removals from before this existed, and automatic ones, keep it). */
+const DELETES_FILE = "json_extract(snapshot, '$.deleteFile') = 1";
+/** The bytes those files take up until then. */
+export const awaitingDeletion = (db: DB) => (db.prepare(`SELECT COALESCE(SUM(json_extract(snapshot, '$.photo.size_bytes')), 0) n FROM photo_recovery WHERE ${DELETES_FILE}`).get() as { n: number }).n;
+export function pruneRecovery(db: DB, dataDir: string) {
   const recoveryCutoff = new Date(Date.now() - recoveryDays(db) * 86400000).toISOString();
+  for (const { file } of db.prepare(`SELECT json_extract(snapshot, '$.photo.path') file FROM photo_recovery WHERE removed_at < ? AND ${DELETES_FILE}`).all(recoveryCutoff) as { file: string }[]) {
+    // Not if the same file has been imported again, or was removed again more recently.
+    if (!isOwnFile(dataDir, file) || db.prepare('SELECT 1 FROM photos WHERE path = ?').get(file) || db.prepare("SELECT 1 FROM photo_recovery WHERE removed_at >= ? AND json_extract(snapshot, '$.photo.path') = ?").get(recoveryCutoff, file)) continue;
+    try { fs.rmSync(file, { force: true }); } catch (e) { console.error(`Could not delete the file of a removed photograph (${(e as NodeJS.ErrnoException).code ?? 'error'})`); continue; }
+    if (path.dirname(path.resolve(file)) === path.join(path.resolve(dataDir), 'originals')) {
+      // An upload's name is free again: the next photograph uploaded under it must be imported. (A cloud copy's stays, or the next sync would fetch it again.)
+      db.prepare("UPDATE removed SET path = '' WHERE path = ?").run(file);
+      db.prepare('DELETE FROM shrunk_uploads WHERE file = ?').run(path.basename(file));
+    }
+  }
   const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
   db.prepare('DELETE FROM photo_recovery WHERE removed_at < ?').run(recoveryCutoff);
   db.prepare('DELETE FROM change_journal WHERE created_at < ?').run(cutoff);
   db.prepare('DELETE FROM metadata_jobs WHERE created_at < ?').run(cutoff);
 }
-export function captureRemoval(db: DB, id: number, dataDir: string) {
+export function captureRemoval(db: DB, id: number, dataDir: string, deleteFile: boolean) {
   const photo = db.prepare('SELECT * FROM photos WHERE id = ?').get(id) as Row | undefined;
   if (!photo) return;
   const shoot = db.prepare('SELECT * FROM shoots WHERE id = ?').get(photo.shoot_id);
@@ -149,7 +165,7 @@ export function captureRemoval(db: DB, id: number, dataDir: string) {
     photo.title,
     photo.file,
     new Date().toISOString(),
-    JSON.stringify({ photo, shoot, children, parentHash }),
+    JSON.stringify({ photo, shoot, children, parentHash, deleteFile: deleteFile && isOwnFile(dataDir, photo.path) }),
     fs.existsSync(preview) ? fs.readFileSync(preview) : null,
   );
 }
@@ -162,9 +178,9 @@ export function insertRow(db: DB, table: string, row: Row) {
     .prepare(`INSERT INTO ${table}(${fields.join(',')}) VALUES(${fields.map(() => '?').join(',')})`)
     .run(...fields.map((key) => row[key]));
 }
-export function restoreRemoval(db: DB, id: number) {
+export function restoreRemoval(db: DB, id: number, dataDir: string) {
   return db.transaction(() => {
-    pruneRecovery(db);
+    pruneRecovery(db, dataDir);
     const entry = db.prepare('SELECT * FROM photo_recovery WHERE id = ?').get(id) as Row | undefined;
     if (!entry) throw new WorkflowError('This recovery entry expired or was already restored.', 410);
     const snapshot = JSON.parse(entry.snapshot, (_key, value) =>

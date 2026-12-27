@@ -132,15 +132,12 @@ describe('the tunnel page: App URL, Portfolios and the credentials', () => {
     expect((await A.put('/api/tunnel', { appUrl: '' })).body.appUrl).toBe('');
     expect(await list()).toEqual([]);
   });
-  it('the allowed list is one list, edited from the tunnel page or from Access, and cannot lock out the tester', async () => {
-    const r = await A.put('/api/tunnel', { allow: 'alice@x.test\n@family.test, alice@x.test' });
-    expect(r.body.allow).toEqual(['alice@x.test', '@family.test']);
-    expect((await A.get('/api/auth/config')).body.allow).toEqual(['alice@x.test', '@family.test']);
-    await A.put('/api/auth/config', { allow: 'bob@x.test' });
-    expect((await A.get('/api/tunnel')).body.allow).toEqual(['bob@x.test']);
-    sys.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES('auth', ?)").run(JSON.stringify({ enabled: true, providers: [], allow: ['bob@x.test'], publicUrl: '', testedBy: { provider: 'g', sub: 'b', email: 'bob@x.test', emailVerified: true, name: 'Bob' } }));
-    expect((await A.put('/api/tunnel', { allow: 'carol@x.test' })).status).toBe(400); // would lock the tester out
+  it('shows the allowed list from the accounts, and cannot change it', async () => {
+    const id = (await A.post('/api/admin/users', { email: 'bob@x.test' })).body.id;
+    expect((await A.put('/api/tunnel', { allow: 'mallory@x.test' })).body.allow).toEqual(['bob@x.test']);
     expect((await A.get('/api/auth/config')).body.allow).toEqual(['bob@x.test']);
+    sys.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES('auth', ?)").run(JSON.stringify({ enabled: true, providers: [], allow: ['bob@x.test'], publicUrl: '', testedBy: { provider: 'g', sub: 'b', email: 'bob@x.test', emailVerified: true, name: 'Bob' } }));
+    sys.prepare('DELETE FROM users WHERE id = ?').run(id);
     sys.prepare("DELETE FROM settings WHERE key = 'auth'").run();
   });
   it('refuses an App URL that is not a web address', async () => {
@@ -326,14 +323,22 @@ describe('Frames sets up the tunnel through the Cloudflare API', () => {
   });
   it('protects the App URL with Cloudflare Access when asked, for the people on the allow-list, and signs them in from it', async () => {
     const r1 = await A.put('/api/tunnel', { protect: true });
-    expect(r1.body.error).toMatch(/Add the people allowed in/); // nobody on the list: Access would let no one in, so nothing is made
+    expect(r1.body.error).toMatch(/Nobody with an account has an email address/); // nobody on the list: Access would let no one in, so nothing is made
     expect(cf.apps.find((a) => a.name === 'Frames (app.example.org)')).toBeUndefined();
-    await A.put('/api/auth/config', { allow: 'alice@x.test, @family.test, github:123' });
+    const sys3 = (e.app as any).frames.sys;
+    setSettingRaw(sys3, 'auth', { ...JSON.parse((sys3.prepare("SELECT value FROM settings WHERE key = 'auth'").get() as any).value), allow: ['@family.test', 'github:123'] }); // from before the list came from the accounts
+    const alice = (await A.post('/api/admin/users', { email: 'alice@x.test' })).body.id; // adding an account is all it takes
     await settle();
     expect((await A.get('/api/tunnel')).body.error).toBe(null);
     const main = cf.apps.find((a) => a.name === 'Frames (app.example.org)');
     expect(main.destinations.map((d: any) => d.uri)).toEqual(['app.example.org']);
     expect(cf.policies.find((p) => p.app === main.id)).toMatchObject({ decision: 'allow', include: [{ email: { email: 'alice@x.test' } }, { email_domain: { domain: 'family.test' } }] });
+    // Switching someone off takes them off Cloudflare's list, and on again puts them back.
+    const who = () => cf.policies.find((p) => p.app === main.id).include.map((i: any) => i.email?.email ?? i.email_domain.domain);
+    await A.patch(`/api/admin/users/${alice}`, { disabled: true }); await settle();
+    expect(who()).toEqual(['family.test']);
+    await A.patch(`/api/admin/users/${alice}`, { disabled: false }); await settle();
+    expect(who()).toEqual(['alice@x.test', 'family.test']);
     const provider = (await A.get('/api/auth/config')).body.providers.find((p: any) => p.type === 'cloudflare');
     expect(provider).toMatchObject({ teamDomain: 'team.example.test', aud: 'aud' });
     expect((await A.get('/api/tunnel')).body.appOpen).toBe(false);

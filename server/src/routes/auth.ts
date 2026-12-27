@@ -2,7 +2,7 @@ import { checkPassword as checkAccountPassword, hasPassword, passwordError, pass
 import { factorVerified, hasFactor, hasTotp, markFactor, mfaPolicy, mfaStatus, mfaRequired, policyApplies, verifiedPasskeys } from '../mfa.js';
 import type { FastifyInstance } from 'fastify';
 import { envConfigLoaded } from '../envConfig.js';
-import { sessionIdOf, sessionUser, cleanAllow, createSession, endAllSessions, endSession, getSecret, isAllowed, loadAuth, saveAuth, sessionCookie, setSecret, validateProvider, type Auth, type AuthConfig, type Provider, handOver } from '../auth.js';
+import { sessionIdOf, sessionUser, cleanAllow, createSession, endAllSessions, endSession, getSecret, allowedList, loadAuth, olderEntries, onList, saveAuth, sessionCookie, setSecret, validateProvider, type Auth, type AuthConfig, type Provider, handOver } from '../auth.js';
 import type { Ctx, Row } from '../ctx.js';
 import { clientOf, cloudOnlyOriginals, storesOriginalQuality } from '../cloud.js';
 import { getSetting } from '../db.js';
@@ -18,7 +18,7 @@ import { avatarPath, displayNameOf } from './profile.js';
 import { trimEnd } from '../text.js';
 import { authenticationOptions, listPasskeys, registrationOptions, removePasskey, renamePasskey, verifyAuthentication, verifyRegistration } from '../passkeys.js';
 import { EMERGENCY_PROVIDER, emergencyActive, removeEmergency, useEmergency } from '../emergency.js';
-import { bindOwner, findByEmail, getUser, identitiesOf, linkIdentity, OWNER_ID, resolveUser, signupsOn, unlinkIdentity, type User, type Who } from '../users.js';
+import { bindOwner, findByEmail, getUser, findByIdentity, identitiesOf, linkIdentity, OWNER_ID, resolveUser, signupsOn, unlinkIdentity, type User, type Who } from '../users.js';
 
 /** A path inside this site, never another website: used for "take me back to where I was". */
 const safeReturn = (v: unknown) => (typeof v === 'string' && /^\/(?!\/)[\w\-./?=&%]*$/.test(v) && !v.startsWith('/auth/') ? v : '/');
@@ -108,19 +108,25 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
   /** Lets an identity in (or not) and sets the session: the part of every sign-in that comes after "who is this". */
   const admit = (req: any, rep: any, who: Who, flow: { test?: boolean; returnTo: string; linkUser?: number; guest?: boolean }, via: 'redirect' | 'json' = 'redirect') => {
     const conf = loadAuth(db);
-    const listed = !!conf.open || isAllowed(who, conf.allow); // open: anyone who signs in is let in
+    const claiming = !!flow.test && getUser(db, OWNER_ID)?.provider === 'local'; // the owner's own first sign-in, started by an administrator
+    const listed = !!conf.open || claiming || onList(db, who, conf); // open: anyone who signs in is let in
     // Someone who came from a share link to make a guest account needs no place on the list; that lets in a guest and no one else (checked below).
     const allowed = listed || !!flow.guest;
     if (flow.linkUser) {
       // Someone signed in is adding this account to themselves. Only that same session may finish it: a link flow's address passed to
       // someone else would otherwise attach their account to the sender's library.
       if (sessionUser(db, req)?.id !== flow.linkUser) return rep.code(403).type('text/html').send(auth.messagePage('Sign in first', 'Finish adding an account in the same browser you started it from, while signed in.'));
-      return rep.redirect(`/settings?section=security&linked=${allowed ? linkIdentity(db, flow.linkUser, who) : 'notallowed'}`);
+      return rep.redirect(`/settings?section=security&linked=${linkIdentity(db, flow.linkUser, who)}`);
     }
     if (!allowed) {
       console.warn(`sign-in refused: ${who.provider}:${who.sub} ${who.email || '(no email)'}`);
       if (flow.test) return rep.redirect('/settings?section=access&access=notallowed');
       return rep.code(403).type('text/html').send(auth.messagePage('Not on the list', `${who.email || 'That account'} is not allowed to use this Frames. Ask the owner to add it.`));
+    }
+    // A new account needs an email address the provider vouches for. One that exists already keeps the address it has.
+    if ((!who.emailVerified || !who.email) && !findByIdentity(db, who.provider, who.sub)) {
+      if (flow.test) return rep.redirect('/settings?section=access&access=noemail');
+      return rep.code(403).type('text/html').send(auth.messagePage('No verified email address', 'Your sign-in provider did not confirm an email address for you, and Frames needs one. Verify your address with the provider, or sign in another way.'));
     }
     if (flow.test) {
       saveAuth(db, { ...conf, testedBy: who }); // proof that this provider works and that an allowed account can get in
@@ -206,7 +212,7 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
     const who: Who = { provider: 'email', sub: email, email, emailVerified: true, name: String(b.name ?? '').trim().slice(0, 80) || email };
     const existing = findByEmail(db, email);
     const invited = !!db.prepare("SELECT 1 FROM users WHERE provider = 'invite' AND sub = ?").get(email);
-    const listed = !!conf.open || isAllowed(who, conf.allow) || invited;
+    const listed = !!conf.open || onList(db, who, conf) || invited;
     const eligible = existing ? !existing.disabled && (listed || existing.role === 'guest' || existing.provider !== 'invite') : (listed && signupsOn(db, cfg.allowSignups !== false)) || guestFlow(b);
     if (eligible) {
       const code = issueCode(db, email);
@@ -231,7 +237,7 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
     const who: Who = { provider: 'email', sub: email, email, emailVerified: true, name: String(b.name ?? '').trim().slice(0, 80) || email };
     const existing = findByEmail(db, email);
     const invited = !!db.prepare("SELECT 1 FROM users WHERE provider = 'invite' AND sub = ?").get(email);
-    const listed = !!conf.open || isAllowed(who, conf.allow) || invited;
+    const listed = !!conf.open || onList(db, who, conf) || invited;
     // An invitation has this address too, but resolveUser must claim it before it has a library.
     const user = (existing?.invited ? null : existing) ?? (listed || guestFlow(b) ? resolveUser(db, who, signupsOn(db, cfg.allowSignups !== false), !listed) : null);
     if (!user || user.disabled) return rep.code(403).send({ error: 'This address is not allowed to use this Frames. Ask the owner to add it.' });
@@ -276,7 +282,7 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
     if (error) return rep.code(400).send({ error });
     const email = okEmail(user.provider === 'local' ? b.email : user.email);
     if (!email) return rep.code(400).send({ error: 'Your account needs an email address before setting a password.' });
-    const other = db.prepare(`SELECT 1 FROM users WHERE lower(email) = ? AND id != ? UNION ALL SELECT 1 FROM identities WHERE lower(email) = ? AND user_id != ? LIMIT 1`).get(email, user.id, email, user.id);
+    const other = db.prepare(`SELECT 1 FROM users WHERE lower(email) = ? AND id != ? AND provider != 'invite' UNION ALL SELECT 1 FROM identities WHERE lower(email) = ? AND user_id != ? LIMIT 1`).get(email, user.id, email, user.id);
     if (other) return rep.code(400).send({ error: 'That email address is already used by another account.' });
     const sid = sessionIdOf(req);
     const session = sid ? db.prepare('SELECT created FROM sessions WHERE id = ? AND user_id = ?').get(sid, user.id) as { created: string } | undefined : undefined;
@@ -292,7 +298,7 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
         // Initial setup runs with the same owner access as other server configuration. It creates no public signup route.
         if (!bindOwner(db, { provider: 'password', sub: email, email, emailVerified: true, name: user.name || email })) return false;
         const conf = loadAuth(db);
-        saveAuth(db, { ...conf, allow: conf.allow.length ? conf.allow : [email], testedBy: { provider: 'password', sub: email, email, emailVerified: true, name: user.name || email } });
+        saveAuth(db, { ...conf, testedBy: { provider: 'password', sub: email, email, emailVerified: true, name: user.name || email } });
       }
       savePasswordHash(db, user.id, hash);
       db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(user.id, sid ?? '');
@@ -480,7 +486,7 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
   });
 
   const dto = (req: any, c: AuthConfig) => ({
-    enabled: c.enabled, allow: c.allow, open: !!c.open, email: !!c.email, password: !!c.password, emailHealthy: smtpHealthy(db), publicUrl: c.publicUrl,
+    enabled: c.enabled, allow: allowedList(db), older: olderEntries(c), open: !!c.open, email: !!c.email, password: !!c.password, emailHealthy: smtpHealthy(db), publicUrl: c.publicUrl,
     testedBy: c.testedBy ? { email: c.testedBy.email, name: c.testedBy.name, provider: c.testedBy.provider } : null,
     providers: c.providers.map((p) => ({ ...p, hasSecret: !!getSecret(db, `oauth:${p.id}`), redirectUrl: `${auth.baseUrl(req)}/auth/callback/${p.id}` })),
     passwordOption: !!cfg.authPassword, disabledByEnv: !!cfg.authDisabled, callbackBase: auth.baseUrl(req),
@@ -525,7 +531,11 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
       onlyAdded = cur.providers.every((p) => list.some((n) => same(n, p)) && !(p.id in secrets && secrets[p.id] !== getSecret(db, `oauth:${p.id}`))); // sending the same secret again is not a change
       next.providers = list;
     }
-    if (b.allow !== undefined) next.allow = cleanAllow(b.allow);
+    if (b.allow !== undefined) {
+      const list = cleanAllow(b.allow), have = allowedList(db);
+      if (list.some((e) => !have.includes(e))) return bad('The allowed list comes from the accounts. Add the person under Settings, Members instead.');
+      next.allow = olderEntries(cur).filter((e) => list.includes(e)); // only an older entry (a whole domain, a provider account) can be taken off here
+    }
     if (b.publicUrl !== undefined) {
       const v = trimEnd(String(b.publicUrl).trim().slice(0, 400), '/');
       if (v) { try { const u = new URL(v); if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(); } catch { return bad('The public address must start with http:// or https://'); } }
@@ -555,16 +565,15 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
     if (next.password && hasPassword(db, 1) && (!next.testedBy || (!next.providers.some((p) => !p.off && p.id === next.testedBy!.provider) && !(next.email && next.testedBy.provider === 'email')))) {
       const owner = getUser(db, 1)!;
       const who = { provider: 'password', sub: owner.email, email: owner.email, emailVerified: true, name: owner.name };
-      if (next.open || isAllowed(who, next.allow)) next.testedBy = who;
+      if (next.open || onList(db, who, next)) next.testedBy = who;
     }
     if (next.enabled) {
       if (!next.providers.some((p) => !p.off) && !next.email && next.password && !hasPassword(db, 1)) return bad('Set your password in Password & security before requiring sign-in.');
       if (!next.providers.some((p) => !p.off) && !next.email && !next.password) return bad('Add a provider first, or turn on email codes or password sign-in.');
-      if (!next.open && !next.allow.length) return bad('Add at least one email, domain or account to the list of people allowed in, or choose “Anyone who signs in”.');
       if (!next.testedBy) return bad('Use “Test sign-in” with a provider first, so you know you can get back in.');
       if (!next.providers.some((p) => p.id === next.testedBy!.provider) && !(next.email && next.testedBy.provider === 'email') && !(next.password && next.testedBy.provider === 'password')) return bad('The account that tested sign-in uses a provider that is no longer set up. Test again.');
-      if (cur.enabled && me && !next.open && !isAllowed(me, next.allow)) return bad('That list would lock you out: your own account is not on it.');
-      if (!next.open && !isAllowed(next.testedBy, next.allow)) return bad('The account you tested with is not on the allowed list, so you would be locked out. Add it, or test with an allowed account.');
+      if (cur.enabled && me && !next.open && !onList(db, me, next)) return bad('That list would lock you out: your own account is not on it.');
+      if (!next.open && !onList(db, next.testedBy, next)) return bad('The person who tested sign-in has no account here any more, so you could be locked out. Test sign-in again.');
     }
     for (const [id, s] of Object.entries(secrets)) setSecret(db, `oauth:${id}`, s);
     for (const p of cur.providers) if (!next.providers.some((n) => n.id === p.id)) setSecret(db, `oauth:${p.id}`, ''); // a removed provider's secret goes with it

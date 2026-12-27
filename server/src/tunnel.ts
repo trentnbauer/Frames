@@ -3,7 +3,7 @@ import net from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { getSecret, setSecret } from './ai.js';
 import { loadAccess, PUBLIC_DESTINATIONS } from './access.js';
-import { cleanAllow, isAllowed, loadAuth, saveAuth, type Provider } from './auth.js';
+import { allowedList, loadAuth, saveAuth, type Provider } from './auth.js';
 import { CloudflareError, cloudflare, type Cloudflare } from './cloudflare.js';
 import type { Ctx, Row } from './ctx.js';
 import { getSetting, setSetting, type DB } from './db.js';
@@ -157,7 +157,7 @@ export async function ensureBypass(cf: Cloudflare, appHost: string, portfolioHos
 
 /** Who Cloudflare Access should let in: the emails and whole domains (@family.com) on the allow-list. Account ids mean nothing to Cloudflare. */
 export function accessPeople(sys: DB): { emails: string[]; domains: string[] } {
-  const allow = loadAuth(sys).allow.map((a) => a.trim().toLowerCase());
+  const allow = allowedList(sys).map((a) => a.trim().toLowerCase());
   const EMAIL = /^[^\s@,]{1,64}@[^\s@,]{1,190}\.[^\s@,]{2,}$/, DOMAIN = /^@([a-z0-9.-]+\.[a-z]{2,})$/;
   return { emails: allow.filter((a) => EMAIL.test(a)), domains: allow.map((a) => DOMAIN.exec(a)?.[1] ?? '').filter(Boolean) };
 }
@@ -193,7 +193,7 @@ export async function applyTunnel(sys: DB, runner: TunnelRunner, port = Number(p
       if (protectOn(sys)) {
         if (!appHost) throw new Error('Enter the App URL first: it is the address Cloudflare Access protects.');
         const people = accessPeople(sys);
-        if (!people.emails.length && !people.domains.length) throw new Error('Add the people allowed in (an email or a whole domain) under Settings, Sign-in & access first: with nobody on the list, Cloudflare Access would let no one in.');
+        if (!people.emails.length && !people.domains.length) throw new Error('Nobody with an account has an email address yet, so Cloudflare Access would let no one in. Sign in once, or add people under Settings, Members.');
         // The team domain needs a separate permission (Access: Organizations, Identity Providers, and Groups, Read). Without it the login is
         // still put in place; only the automatic sign-in method has to wait.
         let authDomain = '';
@@ -260,7 +260,7 @@ export function registerTunnel(app: FastifyInstance, x: Ctx, runner: TunnelRunne
       config: { enabled: c.enabled, portfolios: c.portfolios, env: !!c.env },
       accessApps: accessApps(c, hostnames),
       tunnelName: c.tunnelName, appUrl: loadAuth(db).publicUrl, hostnames, hasToken: !!getSecret(db, 'cloudflare:tunnelToken'),
-      allow: loadAuth(db).allow, open: !!loadAuth(db).open, protect: protectOn(db), protectForced: protectForced(db), protectApplied: c.protectApplied, accessPeople: ((p) => p.emails.length + p.domains.length)(accessPeople(db)), accountId: c.accountId, hasApiToken: !!getSecret(db, 'cloudflare:apiToken'), apiReady: hasApi(db), error: c.error, accessNote: c.accessNote, orgNote: c.orgNote, appliedAt: c.appliedAt,
+      allow: allowedList(db), open: !!loadAuth(db).open, protect: protectOn(db), protectForced: protectForced(db), protectApplied: c.protectApplied, accessPeople: ((p) => p.emails.length + p.domains.length)(accessPeople(db)), accountId: c.accountId, hasApiToken: !!getSecret(db, 'cloudflare:apiToken'), apiReady: hasApi(db), error: c.error, accessNote: c.accessNote, orgNote: c.orgNote, appliedAt: c.appliedAt,
       status: { ...runner.status }, signInOn: x.isProtected(), service: service(),
       managedByEnv: !!c.env,
       // The whole app is on the internet and Frames itself asks for no sign-in: fine if Cloudflare protects it, so it is a warning, not a block.
@@ -274,6 +274,14 @@ export function registerTunnel(app: FastifyInstance, x: Ctx, runner: TunnelRunne
   let queue: Promise<void> = Promise.resolve();
   const apply = () => (queue = queue.then(() => applyTunnel(db, runner, port())));
   x.tunnelRefresh = () => { void apply(); };
+  // Cloudflare's list follows the accounts: whenever a request (someone added, switched off, deleted or signing in for the first time) changed it.
+  const people = () => (protectOn(db) ? JSON.stringify(accessPeople(db)) : '');
+  let sent = people();
+  app.addHook('onResponse', async (req) => {
+    if (req.method === 'GET' && !req.url.startsWith('/auth/')) return;
+    const now = people();
+    if (now !== sent) { sent = now; if (now) void apply(); }
+  });
   app.get('/api/tunnel', async () => dto(loadTunnel(db)));
   app.get('/api/tunnel/logs', async () => ({ lines: runner.logs.slice(-100) }));
 
@@ -287,12 +295,6 @@ export function registerTunnel(app: FastifyInstance, x: Ctx, runner: TunnelRunne
     const cur = loadTunnel(db);
     const n: TunnelCfg = { ...cur };
     const bad = (error: string) => rep.code(400).send({ error });
-    if (b.allow !== undefined) {
-      // The same list as Settings, Sign-in & access (one list, edited in either place), with the same protection against locking yourself out.
-      const list = cleanAllow(b.allow), a = loadAuth(db);
-      if (a.enabled && a.testedBy && !isAllowed(a.testedBy, list)) return bad('That list would lock you out: the account that tested sign-in is not on it.');
-      saveAuth(db, { ...a, allow: list });
-    }
     if (b.appUrl !== undefined) {
       const v = trimEnd(String(b.appUrl).trim().slice(0, 400), '/');
       if (v) { try { const u = new URL(v); if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(); } catch { return bad('The App URL must start with https:// (for example https://frames.example.com)'); } }

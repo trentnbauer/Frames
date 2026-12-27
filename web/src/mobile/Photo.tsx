@@ -72,7 +72,7 @@ export function MobilePhoto() {
   const due = !!p.nextReviewAt && p.nextReviewAt <= new Date().toISOString();
   const moveTo = async (s: Shoot) => { try { await api(`/shoots/${s.id}/move`, { body: { photoIds: [p.id] } }); setSheet(null); photo.reload(); say(`Moved to “${s.name}”`); } catch (e) { setErr((e as Error).message); } };
   const remove = async () => {
-    try { await api('/photos/remove', { body: { ids: [p.id], originals: 'keep' } }); refreshSummary(); nav(shoot ? `/shoots/${shoot.id}` : '/library', { replace: true }); } catch (e) { setSheet(null); setErr((e as Error).message); }
+    try { await api('/photos/remove', { body: { ids: [p.id] } }); refreshSummary(); nav(shoot ? `/shoots/${shoot.id}` : '/library', { replace: true }); } catch (e) { setSheet(null); setErr((e as Error).message); }
   };
   const protectedShoot = !!shoot?.protected;
 
@@ -191,7 +191,7 @@ export function MobilePhoto() {
       )}
       {sheet === 'comp' && <CompPicker ids={[p.id]} onClose={() => setSheet(null)} onDone={(m) => { setSheet(null); say(m); }} />}
       {sheet === 'remove' && (
-        <Sheet title="Remove this photo from Frames?" sub="Its reviews, tags and composition places go with it. The original isn’t touched and won’t be imported again." onClose={() => setSheet(null)}>
+        <Sheet title="Remove this photo from Frames?" sub="It goes to Recently removed, where you can restore it. When its time there ends, Frames deletes its own copy of the file (an upload or a cloud copy). Files in your library folders and your cloud account aren’t touched." onClose={() => setSheet(null)}>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             <button onClick={() => setSheet(null)} style={{ height: 46, padding: '0 16px', fontSize: 14, color: 'var(--text2)' }}>Cancel</button>
             <button onClick={remove} style={{ ...primaryBtn, height: 46, padding: '0 22px', background: 'var(--danger)', color: '#0d0d0d', fontSize: 14.5 }}>Remove</button>

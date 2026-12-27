@@ -10,7 +10,7 @@ type Provider = {
   hasSecret?: boolean; redirectUrl?: string; clientSecret?: string;
 };
 type Cfg = {
-  enabled: boolean; allow: string[]; open: boolean; publicUrl: string; providers: Provider[]; testedBy: { email: string; name: string; provider: string } | null;
+  enabled: boolean; allow: string[]; older: string[]; open: boolean; publicUrl: string; providers: Provider[]; testedBy: { email: string; name: string; provider: string } | null;
   passwordOption: boolean; disabledByEnv: boolean; callbackBase: string; sessions: number;
 };
 
@@ -102,7 +102,6 @@ export function Access({ focus }: { focus?: string } = {}) {
   const inst = useApi<{ signups: boolean; signupsLocked: boolean; defaultRole: 'member' | 'guest'; sessionDays: number; sessionDaysLocked: boolean; shareExpireDays: number; shareDownload: boolean; shareAskName: boolean }>('/admin/instance');
   const save2 = async (v: boolean) => { try { await api('/admin/instance', { method: 'PUT', body: { signups: v } }); inst.reload(); refreshMe(); setMsg({ ok: true, text: v ? 'New people can make an account again.' : 'New accounts are closed. Existing accounts and people you add by email can still sign in.' }); } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } };
   const [providers, setProviders] = useState<Provider[]>([]);
-  const [allow, setAllow] = useState('');
   const [publicUrl, setPublicUrl] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -111,7 +110,7 @@ export function Access({ focus }: { focus?: string } = {}) {
   const focused = useRef(false);
   useEffect(() => {
     if (!c) return;
-    setProviders(c.providers); setAllow(c.allow.join('\n')); setPublicUrl(c.publicUrl); setDirty(false);
+    setProviders(c.providers); setPublicUrl(c.publicUrl); setDirty(false);
     if (focus && !focused.current) {
       focused.current = true;
       const have = c.providers.find((p) => p.type === focus);
@@ -128,7 +127,8 @@ export function Access({ focus }: { focus?: string } = {}) {
   useEffect(() => {
     const a = new URLSearchParams(window.location.search).get('access');
     if (a === 'tested') setMsg({ ok: true, text: 'The test sign-in worked. You can turn sign-in on now.' });
-    if (a === 'notallowed') setMsg({ ok: false, text: 'That account signed in, but it is not on the allowed list, so it did not count. Add it below, save, and test again.' });
+    if (a === 'notallowed') setMsg({ ok: false, text: 'That account signed in, but it has no account here, so it did not count. Test with your own account, or add that person under Members first.' });
+    if (a === 'noemail') setMsg({ ok: false, text: 'That account signed in, but the provider did not confirm an email address for it, so it did not count. Verify the address with the provider, or test another account.' });
   }, []);
 
   if (!c) return <p className="empty">Loading…</p>;
@@ -273,9 +273,16 @@ export function Access({ focus }: { focus?: string } = {}) {
           </div>
         )}
         {!c.open && <>
-          <p>One entry per line: an email address (<span className="mono">sam@example.com</span>), a whole domain (<span className="mono">@example.com</span>), or an account id (<span className="mono">github:12345</span>). Email entries only count when the provider says the address is verified.</p>
-          <textarea className="area" rows={4} aria-label="Allowed people" style={{ maxWidth: 520 }} value={allow} onChange={(e) => { setAllow(e.target.value); setDirty(true); }} />
-          <div style={{ marginTop: 8 }}><button className="pill" onClick={() => save({ allow: allow.split('\n') }, 'List saved.')}>Save list</button></div>
+          <p>This list comes from the accounts and can’t be edited here. To let someone in, add them under <Link to="/settings?section=people" style={{ textDecoration: 'underline' }}>Members</Link>; to keep them out, switch them off or delete them there. Cloudflare Access gets the same list.</p>
+          <ul aria-label="Allowed people" className="area" style={{ maxWidth: 520, margin: 0, padding: '10px 14px', listStyle: 'none', maxHeight: 220, overflow: 'auto', overflowWrap: 'anywhere' }}>
+            {c.allow.map((e) => (
+              <li key={e} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '3px 0' }}>
+                <span style={{ flex: 1, minWidth: 0 }}>{e}</span>
+                {c.older.includes(e) && <><span className="faint" style={{ fontSize: 12.5 }}>added before the list came from the accounts</span><button className="ghost danger" aria-label={`Take ${e} off the list`} onClick={() => save({ allow: c.allow.filter((v) => v !== e) }, `${e} is off the list. People who already have an account keep it.`)}>Remove</button></>}
+              </li>
+            ))}
+            {!c.allow.length && <li className="faint">Nobody yet. Your own account is added when you test sign-in.</li>}
+          </ul>
         </>}
       </div>
 

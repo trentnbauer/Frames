@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { loadAuth, createSession, SESSION_COOKIE } from './auth.js';
+import { allowedList, createSession, SESSION_COOKIE } from './auth.js';
 import { setSetting, type DB } from './db.js';
 import { getUser, resolveUser, updateUser, type User, type Who } from './users.js';
 import { cleanup, jpg, makeEnv, svg, type Env } from './testutil.js';
@@ -50,16 +50,20 @@ describe('managing people', () => {
     expect((await call('GET', '/api/admin/users', a)).status).toBe(403);
     expect((await call('GET', '/api/admin/users')).status).toBe(401);
   });
-  it('adds someone by email, putting them on the allow-list too', async () => {
+  it('adds someone by email, which puts them on the allowed list, and keeps an address on everyone', async () => {
     expect((await call('POST', '/api/admin/users', me, { email: 'not an email' })).status).toBe(400);
     const r = await call('POST', '/api/admin/users', me, { email: 'Dana@Y.test' });
     expect(r.status).toBe(201);
     expect(r.body).toMatchObject({ email: 'dana@y.test', invited: true, role: 'member' });
-    expect(loadAuth(sys).allow).toContain('dana@y.test');
-    expect(r.body.allowedList).toBe('added'); // they were not on the list, so they were put on it
-    const ed = await call('POST', '/api/admin/users', me, { email: 'ed@x.test' }); // @x.test is already allowed
-    expect(ed.body.allowedList).toBe('already');
-    expect(loadAuth(sys).allow).not.toContain('ed@x.test');
+    expect(allowedList(sys)).toContain('dana@y.test');
+    const url = `/api/admin/users/${r.body.id}`;
+    for (const email of ['', 'nope']) expect((await call('PATCH', url, me, { email })).status).toBe(400); // an address is required
+    expect((await call('PATCH', url, me, { email: 'alice@x.test' })).status).toBe(409);
+    expect((await call('PATCH', url, me, { email: 'Dana2@y.test' })).body.email).toBe('dana2@y.test');
+    expect(allowedList(sys)).toContain('dana2@y.test');
+    expect((await call('PATCH', url, me, { disabled: true })).status).toBe(200);
+    expect(allowedList(sys)).not.toContain('dana2@y.test');
+    await call('PATCH', url, me, { disabled: false, email: 'dana@y.test' });
     expect((await call('POST', '/api/admin/users', me, { email: 'dana@y.test' })).status).toBe(409);
     expect((await call('POST', '/api/admin/users', a, { email: 'x@y.test' })).status).toBe(403);
   });

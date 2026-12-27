@@ -16,7 +16,7 @@ export function DeleteSuggestions({ s, save, inline = false, onChanged }: { s: S
   const n = list.data?.photos.length ?? 0;
   const validPicked = picked.filter((id) => list.data?.photos.some((photo) => photo.id === id));
   const take = async () => {
-    if (!validPicked.length || !(await confirmAction(`Take ${validPicked.length} ${validPicked.length === 1 ? 'photograph' : 'photographs'} out of Frames?\n\nTheir reviews, tags and composition places go with them. Files in your library folders are not touched; original files, including uploads and cloud copies, are kept. A scan will not bring them back.`))) return;
+    if (!validPicked.length || !(await confirmAction(`Take ${validPicked.length} ${validPicked.length === 1 ? 'photograph' : 'photographs'} out of Frames?\n\nTheir reviews, tags and composition places go with them. You can restore them from Recently removed; when their time there ends, Frames deletes its own copies of the files (uploads and cloud copies). Files in your library folders are not touched. A scan will not bring them back.`))) return;
     try {
       const r = await api<{ removed: number; filesDeleted: number }>('/photos/remove', { body: { ids: validPicked } });
       setMsg(`Took ${r.removed} out of Frames${r.filesDeleted ? ` and deleted ${r.filesDeleted} of Frames’ own copies` : ''}.`);
