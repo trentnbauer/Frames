@@ -1,7 +1,7 @@
 import type { FastifyRequest } from 'fastify';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { getSetting, type DB } from './db.js';
-import { isPortfolioPath } from './portfolio.js';
+import { hostsOf, isPortfolioPath } from './portfolio.js';
 import { isPublicPath } from './routes/share.js';
 
 /**
@@ -28,13 +28,11 @@ export const isPublicDestination = (url: string) => isPublicPath(url) || isPortf
 const keys = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
 export function createAccessGate(sys: DB, certsBase?: string) {
-  /** The address of the app's own host that the gate protects, or '' when no gate is configured. */
-  const host = (req: FastifyRequest) => String(req.hostname ?? '').toLowerCase();
   return {
     /** True when this request is for the Access-protected host. */
     applies(req: FastifyRequest): boolean {
       const s = loadAccess(sys);
-      return !!s && host(req) === s.appHost && !isPublicDestination(req.url);
+      return !!s && hostsOf(req).includes(s.appHost) && !isPublicDestination(req.url);
     },
     /** 'ok' with a valid Access token for an allowed email; otherwise why not. Fails closed. */
     async check(req: FastifyRequest): Promise<'ok' | 'deny'> {

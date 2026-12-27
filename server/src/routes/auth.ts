@@ -18,7 +18,7 @@ import { avatarPath, displayNameOf } from './profile.js';
 import { trimEnd } from '../text.js';
 import { authenticationOptions, listPasskeys, registrationOptions, removePasskey, renamePasskey, verifyAuthentication, verifyRegistration } from '../passkeys.js';
 import { EMERGENCY_PROVIDER, emergencyActive, removeEmergency, useEmergency } from '../emergency.js';
-import { bindOwner, findByEmail, getUser, identitiesOf, linkIdentity, resolveUser, signupsOn, unlinkIdentity, type User, type Who } from '../users.js';
+import { bindOwner, findByEmail, getUser, identitiesOf, linkIdentity, OWNER_ID, resolveUser, signupsOn, unlinkIdentity, type User, type Who } from '../users.js';
 
 /** A path inside this site, never another website: used for "take me back to where I was". */
 const safeReturn = (v: unknown) => (typeof v === 'string' && /^\/(?!\/)[\w\-./?=&%]*$/.test(v) && !v.startsWith('/auth/') ? v : '/');
@@ -36,6 +36,9 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
     return ++b.n > 40;
   };
 
+  /** While the owner has no account of their own and sign-in is off, the first to sign in becomes the owner: so only the owner may. */
+  const ownerUnclaimed = () => !auth.oauthOn() && getUser(db, OWNER_ID)?.provider === 'local';
+
   // ---------- public: the sign-in pages ----------
   app.get('/auth/signin', async (req, rep) => {
     const q = req.query as Row, params = new URLSearchParams();
@@ -50,6 +53,12 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
     const p = loadAuth(db).providers.find((v) => v.id === (req.params as Row).id && !v.off);
     if (!p || !loadAuth(db).providers.length) return rep.code(404).type('text/html').send(auth.messagePage('Not set up', 'That sign-in method is not set up.'));
     const q = req.query as Row;
+    // A test sign-in is recorded as the account that proves sign-in works, and may become the owner's: for an administrator only.
+    if (q.test === '1' || ownerUnclaimed()) {
+      const v = await auth.verify(req);
+      if (!v.ok) return auth.deny(req, rep, v.limited);
+      if (v.user.role !== 'admin') return rep.code(403).type('text/html').send(auth.messagePage('Administrators only', 'Only an administrator can test sign-in.'));
+    }
     // The Turnstile check, when it is on for sign-in: a person who has passed it (the cookie) or who brings its answer gets through. The test
     // sign-in an administrator starts from Settings is exempt, so the check can never get in the way of setting sign-in up.
     if (turnstileOn(db, 'signin') && q.test !== '1' && !isHuman(db, req)) {
@@ -217,6 +226,7 @@ export function registerAuth(app: FastifyInstance, x: Ctx, auth: Auth) {
       const msg = r === 'wrong' ? 'That code is not right. Check it and try again.' : r === 'voided' ? 'Too many wrong tries. That code no longer works: send a new one.' : 'That code has expired. Send a new one.';
       return rep.code(400).send({ error: msg, reason: r });
     }
+    if (ownerUnclaimed()) { const v = await auth.verify(req); if (!v.ok || v.user.role !== 'admin') return rep.code(403).send({ error: 'Sign-in is not set up yet. The owner has to finish setting it up first.' }); }
     const conf = loadAuth(db);
     const who: Who = { provider: 'email', sub: email, email, emailVerified: true, name: String(b.name ?? '').trim().slice(0, 80) || email };
     const existing = findByEmail(db, email);

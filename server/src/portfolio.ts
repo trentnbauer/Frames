@@ -101,7 +101,14 @@ export function portfolioHandleRewrite(sys: DB) {
 }
 const handleOfReq = (req: { raw: unknown }) => (req.raw as HandleReq).__handle;
 
-const hostOf = (req: FastifyRequest) => String(req.hostname ?? '').toLowerCase();
+/**
+ * The names a request came in for: the Host header, and the forwarded one when a proxy is trusted. The visitor can write the forwarded one
+ * themselves, so a rule about an address holds when either name matches, never only when the forwarded one does.
+ */
+export const hostsOf = (req: FastifyRequest): string[] =>
+  [...new Set([String(req.headers.host ?? '').replace(/:\d+$/, ''), String(req.hostname ?? '')].map((h) => h.trim().toLowerCase().replace(/\.$/, '')))];
+const portfolioHost = (sys: DB, req: FastifyRequest) =>
+  hostsOf(req).map((h) => sys.prepare('SELECT user_id FROM portfolio_hosts WHERE host = ?').get(h) as { user_id: number } | undefined).find(Boolean);
 
 /**
  * For the request hook. 'index' = serve the portfolio page; 'allow' = a portfolio address (skip the sign-in);
@@ -117,7 +124,7 @@ export function createPortfolioGate(sys: DB, tenants: Tenants, webDir?: string) 
     indexHtml,
     check(req: FastifyRequest): { mode: 'index' | 'allow' | 'deny' | null; tenant: Tenant | null } {
       const viaHandle = (req.raw as HandleReq).__handleUser;
-      const row = viaHandle ? { user_id: viaHandle } : sys.prepare('SELECT user_id FROM portfolio_hosts WHERE host = ?').get(hostOf(req)) as { user_id: number } | undefined;
+      const row = viaHandle ? { user_id: viaHandle } : portfolioHost(sys, req);
       if (!row) return none;
       const t = tenants.get(row.user_id);
       if (!t) return { mode: 'deny', tenant: null };
@@ -189,7 +196,7 @@ export function registerPortfolio(app: FastifyInstance, x: Ctx, viewerId: (req: 
     const c = live(rep); if (!c) return;
     const own = (await viewerId(req)) === x.tenant().user.id;
     // A separate portfolio hostname cannot serve the app; use its configured public address.
-    const dedicated = !!x.sys.prepare('SELECT 1 FROM portfolio_hosts WHERE host = ?').get(hostOf(req));
+    const dedicated = !!portfolioHost(x.sys, req);
     const appUrl = dedicated ? loadAuth(x.sys).publicUrl.replace(/\/+$/, '') : '';
     const edit = own && (!dedicated || appUrl) ? { portfolio: `${appUrl}/settings?section=portfolio`, gear: `${appUrl}/gear` } : null;
     rep.header('Cache-Control', 'private, no-store').header('Vary', 'Cookie');

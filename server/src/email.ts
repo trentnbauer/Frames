@@ -149,7 +149,8 @@ export async function retryFailed(sys: DB): Promise<number> {
     let j: { template: 'code' | 'general'; params: Params };
     try { j = JSON.parse(r.retry); } catch { continue; }
     const out = await sendMail(sys, { to: r.recipient, template: j.template, params: j.params, type: r.type });
-    if (out.ok) { sent++; sys.prepare('DELETE FROM email_log WHERE id = ?').run(r.id); }
+    sys.prepare('DELETE FROM email_log WHERE id = ?').run(r.id); // this try has its own row: keeping both would send it twice next time
+    if (out.ok) sent++;
   }
   return sent;
 }

@@ -305,6 +305,8 @@ describe('storage limit on uploads', () => {
       const r = await call('POST', '/api/upload', { ...cookie(carol), 'content-type': `multipart/form-data; boundary=${bd}` }, payload);
       expect(r.body.saved).toEqual(['one.jpg', 'two.jpg']); // under the limit when each starts; the third would start over it
       expect(r.body.rejected).toEqual([{ file: 'three.jpg', reason: 'Over your storage limit' }]);
+      // Not imported yet, but on the disk: the next upload is refused too.
+      expect((await call('POST', '/api/upload', { ...cookie(carol), 'content-type': `multipart/form-data; boundary=${bd}` }, payload)).status).toBe(413);
     } finally { await call('PUT', '/api/admin/instance', me, { userQuotaGb: 0, localOrig: false }); }
   });
 });

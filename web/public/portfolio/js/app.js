@@ -115,7 +115,7 @@
       if (data.showWant) {
         html += '<div class="gear-block"><div class="gear-head"><h2>Want to buy</h2><span>' + data.want.length + ' ' + (data.want.length === 1 ? 'item' : 'items') + '</span></div><div class="gear-list">' +
           data.want.map((w) => {
-            const inner = '<span class="n">' + w.n + '</span><span>' + esc(w.name) + (w.url ? ' \u2197' : '') + '</span><span class="price">' + (w.price ? '$' + esc(w.price) : '') + '</span>';
+            const inner = '<span class="n">' + w.n + '</span><span>' + esc(w.name) + (w.url ? ' \u2197' : '') + '</span><span class="price">' + (w.price ? esc((data.currency || '$') + w.price) : '') + '</span>';
             return w.url ? '<a class="gear-row want" href="' + esc(w.url) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>' : '<div class="gear-row want">' + inner + '</div>';
           }).join('') + '</div></div>';
       }

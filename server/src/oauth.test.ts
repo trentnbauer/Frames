@@ -505,7 +505,7 @@ describe('the shared-password option alongside OAuth', () => {
       const h = { ...H, authorization: 'Basic ' + Buffer.from('me:pw').toString('base64') };
       await e.app.inject({ method: 'PUT', url: '/api/auth/config', headers: h, payload: { providers: [withUrls()], allow: ['owner@example.test'] } });
       fake.who = { sub: 'u1', email: 'owner@example.test', verified: true };
-      const start = await e.app.inject({ method: 'GET', url: '/auth/login/fake?test=1', headers: H });
+      const start = await e.app.inject({ method: 'GET', url: '/auth/login/fake?test=1', headers: h });
       const there = await fetch(start.headers.location as string, { redirect: 'manual' });
       const back = new URL(there.headers.get('location')!);
       expect((await e.app.inject({ method: 'GET', url: back.pathname + back.search, headers: withFlow(start, H) })).statusCode).toBe(302);

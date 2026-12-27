@@ -285,7 +285,7 @@ export function registerInsights(app: FastifyInstance, x: Ctx) {
     const ra = year ? [year] : [];
     const p = one(`SELECT COUNT(*) n, COALESCE(SUM(size_bytes), 0) bytes FROM photos ${pw}`, ...pa) as Row;
     const sessions = loadSettings(db).sessions;
-    const complete = (one(`SELECT COUNT(*) n FROM (SELECT photo_id FROM reviews ${rw} GROUP BY photo_id HAVING COUNT(*) >= ?)`, ...ra, sessions) as Row).n;
+    const complete = (one(`SELECT COUNT(*) n FROM photos ${pw ? `${pw} AND` : 'WHERE'} (SELECT COUNT(*) FROM reviews r WHERE r.photo_id = photos.id) >= ?`, ...pa, sessions) as Row).n;
     const dist = [1, 2, 3, 4, 5].map((v) => ({ value: v, n: (one(`SELECT COUNT(*) n FROM reviews ${rw ? rw + ' AND' : 'WHERE'} rating = ?`, ...ra, v) as Row).n }));
     const avg = (one(`SELECT AVG(rating) a FROM reviews ${rw}`, ...ra) as Row).a ?? 0;
     const perShoot = all(`SELECT s.id, s.name, COUNT(p.id) n FROM shoots s LEFT JOIN photos p ON p.shoot_id = s.id ${year ? "AND substr(COALESCE(p.date_edit, p.captured_at, p.added_at), 1, 4) = ?" : ''} WHERE s.unsorted = 0 GROUP BY s.id ${year ? 'HAVING n > 0' : ''} ORDER BY n DESC, s.imported_at DESC`, ...pa);

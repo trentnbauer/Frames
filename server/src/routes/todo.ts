@@ -115,7 +115,7 @@ export function registerTodo(app: FastifyInstance, x: Ctx) {
     const n = (sql: string) => (one(sql) as Row).n as number > 0;
     const steps: { key: string; title: string; detail: string; link: string; done: boolean }[] = [
       { key: 'library', title: 'Bring in some photographs', detail: 'Sync a library folder or cloud account, or upload files.', link: '/shoots', done: n('SELECT COUNT(*) n FROM photos') },
-      { key: 'photoshoot', title: 'Create your first photoshoot', detail: 'A day or a roll of film. Importing photographs makes one for you.', link: '/shoots', done: n('SELECT COUNT(*) n FROM shoots') },
+      { key: 'photoshoot', title: 'Create your first photoshoot', detail: 'A day or a roll of film. Imported photographs wait in To do until you put them in one.', link: '/shoots', done: n('SELECT COUNT(*) n FROM shoots WHERE unsorted = 0') },
       { key: 'review', title: 'Rate your first photographs', detail: 'A short review session: the opinion that settles is yours.', link: '/review', done: n('SELECT COUNT(*) n FROM reviews') },
       { key: 'composition', title: 'Create your first composition', detail: 'Pick photographs that belong together and plan the prints.', link: '/collections', done: n('SELECT COUNT(*) n FROM collections') },
       { key: 'profile', title: 'Fill out your profile', detail: 'Your name, shown on your portfolio and share links.', link: '/settings?section=profile', done: !!displayNameOf(db) },

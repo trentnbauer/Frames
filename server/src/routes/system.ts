@@ -93,7 +93,7 @@ export function registerSystem(app: FastifyInstance, x: Ctx) {
     for (const t of x.tenants.all()) {
       if (t.user.id === me || t.user.role === 'guest' || t.user.disabled) continue;
       try {
-        const rows = t.db.prepare('SELECT s.id, s.name, s.place, s.imported_at, s.date_from, s.date_to, COUNT(p.id) n, MIN(p.captured_at) a, MAX(p.captured_at) b FROM shoots s LEFT JOIN photos p ON p.shoot_id = s.id AND p.missing = 0 GROUP BY s.id ORDER BY s.imported_at DESC LIMIT 100').all() as Row[];
+        const rows = t.db.prepare('SELECT s.id, s.name, s.place, s.imported_at, s.date_from, s.date_to, COUNT(p.id) n, MIN(p.captured_at) a, MAX(p.captured_at) b FROM shoots s LEFT JOIN photos p ON p.shoot_id = s.id AND p.missing = 0 WHERE s.unsorted = 0 GROUP BY s.id ORDER BY s.imported_at DESC LIMIT 100').all() as Row[];
         const fmt = (iso: string) => new Date(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
         for (const r of rows) {
           const from = r.date_from ?? r.a, to = r.date_to ?? r.b;

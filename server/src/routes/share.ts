@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { derivPath } from '../ingest.js';
+import type { User } from '../users.js';
 import type { Ctx, Row } from '../ctx.js';
 import { remoteOriginal } from '../cloud.js';
 import { loadAuth } from '../auth.js';
@@ -55,7 +56,7 @@ export function registerShare(app: FastifyInstance, x: Ctx) {
 
   // ---------- rate limiting for the public routes ----------
   const buckets = new Map<string, Bucket>();
-  const LIMITS: Record<string, [number, number]> = { lookup: [20, 60_000], read: [300, 60_000], image: [2000, 60_000], review: [60, 60_000], download: [600, 60_000] };
+  const LIMITS: Record<string, [number, number]> = { lookup: [20, 60_000], read: [300, 60_000], image: [2000, 60_000], review: [60, 60_000], download: [600, 60_000], invite: [6, 3_600_000] };
   const hit = (ip: string, kind: keyof typeof LIMITS): number => {
     const now = Date.now();
     const key = `${ip}|${kind}`;
@@ -270,7 +271,8 @@ export function registerShare(app: FastifyInstance, x: Ctx) {
     if (!one('SELECT 1 x FROM shares WHERE id = ?', id)) return notFound(rep);
     return { invites: all('SELECT email, status, error, at FROM share_invites WHERE share_id = ? ORDER BY id DESC LIMIT 100', id), canEmail: smtpHealthy(x.sys) };
   });
-  app.post('/api/shares/:id/invites', { config: { rateLimit: { max: 6, timeWindow: '1 hour' } } }, async (req, rep) => {
+  app.post('/api/shares/:id/invites', async (req, rep) => {
+    if (limited(req, rep, 'invite')) return;
     const id = num((req.params as Row).id);
     const s = one('SELECT * FROM shares WHERE id = ?', id);
     if (!s) return notFound(rep);
@@ -328,6 +330,9 @@ export function registerShare(app: FastifyInstance, x: Ctx) {
     const r = resolve((req.params as Row).token, req, rep);
     if (!r) return;
     db.prepare('UPDATE shares SET views = views + 1 WHERE id = ?').run(r.share.id);
+    // A guest who opens a link while signed in finds it again in their "Shared with you" list. Only once it opens: the list names what was shared.
+    const guest = (req as any).shareViewer as User | null;
+    if (guest?.role === 'guest') x.sys.prepare('INSERT INTO guest_links(user_id, token, label, kind, seen) VALUES(?, ?, ?, ?, ?) ON CONFLICT(user_id, token) DO UPDATE SET label = excluded.label, seen = excluded.seen').run(guest.id, r.share.token, r.share.label || r.name, r.share.kind, new Date().toISOString());
     const byId = new Map(all('SELECT id, title, w, h FROM photos WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(r.photoIds)).map((p) => [p.id as number, p]));
     const photos = r.photoIds.map((id, i) => { const p = byId.get(id); return p ? { id: p.id, title: p.title, w: p.w ?? 0, h: p.h ?? 0, ar: p.w && p.h ? p.w / p.h : 1.5, n: i + 1 } : null; }).filter(Boolean);
     return { kind: r.share.kind, name: r.name, description: r.description, chosenIds: r.chosenIds ?? [], target: r.target ?? null, layout: r.layout ?? null, allowDownload: !!r.share.allow_download, allowReview: !!r.share.allow_review, allowSuggest: canSuggest(r.share), askName: !!r.share.ask_name, owner: displayNameOf(db) || x.tenant().user.name.split(' ')[0] || '', expiresAt: r.share.expires_at, photos,

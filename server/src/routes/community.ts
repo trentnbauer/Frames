@@ -48,6 +48,15 @@ export function registerCommunity(app: FastifyInstance, x: Ctx) {
     return open.length >= 2 || open.some((r) => r.admin === 1) || open.some((r) => r.reporter === reporter);
   };
 
+  /** The photographs an owner lets others review now (all of them, or just this one): opted in, within their Share scope, not tagged sensitive. */
+  const shareable = (d: DB, id: number | null = null): Row[] => {
+    const prefs = communityPrefs(d);
+    if (!prefs.optIn) return [];
+    const where = prefs.share === 'portfolio' ? "AND (p.id IN (SELECT photo_id FROM portfolio_marks WHERE favourite = 1 AND out = 0) OR p.id IN (SELECT cp.photo_id FROM collection_photos cp WHERE cp.collection_id = (SELECT CAST(json_extract(value, '$.collectionId') AS INTEGER) FROM settings WHERE key = 'portfolio')))" : prefs.share === 'rated4' ? 'AND (SELECT AVG(r.rating) FROM reviews r WHERE r.photo_id = p.id) >= 4' : '';
+    return d.prepare(`SELECT p.id FROM photos p WHERE p.missing = 0 AND p.has_derivs = 1 AND p.archived = 0 ${where} ${id === null ? '' : 'AND p.id = ?'}
+      AND NOT EXISTS (SELECT 1 FROM tags g WHERE g.photo_id = p.id AND g.accepted != -1 AND lower(g.name) IN (${SENSITIVE.map(() => '?').join(',')})) LIMIT 3000`).all(...(id === null ? [] : [id]), ...SENSITIVE) as Row[];
+  };
+
   /** Everyone's photographs this person may be shown. */
   const candidates = (viewer: number): { owner: number; photo: number; n: number }[] => {
     const rated = new Set((sys.prepare('SELECT owner, photo FROM community_ratings WHERE reviewer = ?').all(viewer) as Row[]).map((r) => `${r.owner}:${r.photo}`));
@@ -55,14 +64,8 @@ export function registerCommunity(app: FastifyInstance, x: Ctx) {
     const out: { owner: number; photo: number; n: number }[] = [];
     for (const t of x.tenants.all()) {
       if (t.user.id === viewer || t.user.disabled || t.user.role === 'guest') continue;
-      const prefs = communityPrefs(t.db);
-      if (!prefs.optIn) continue;
-      const where = prefs.share === 'portfolio' ? "AND (p.id IN (SELECT photo_id FROM portfolio_marks WHERE favourite = 1 AND out = 0) OR p.id IN (SELECT cp.photo_id FROM collection_photos cp WHERE cp.collection_id = (SELECT CAST(json_extract(value, '$.collectionId') AS INTEGER) FROM settings WHERE key = 'portfolio')))" : prefs.share === 'rated4' ? 'AND (SELECT AVG(r.rating) FROM reviews r WHERE r.photo_id = p.id) >= 4' : '';
       let rows: Row[] = [];
-      try {
-        rows = t.db.prepare(`SELECT p.id FROM photos p WHERE p.missing = 0 AND p.has_derivs = 1 AND p.archived = 0 ${where}
-          AND NOT EXISTS (SELECT 1 FROM tags g WHERE g.photo_id = p.id AND g.accepted != -1 AND lower(g.name) IN (${SENSITIVE.map(() => '?').join(',')})) LIMIT 3000`).all(...SENSITIVE) as Row[];
-      } catch { try { rows = t.db.prepare(`SELECT p.id FROM photos p WHERE p.missing = 0 AND p.archived = 0 AND NOT EXISTS (SELECT 1 FROM tags g WHERE g.photo_id = p.id AND g.accepted != -1 AND lower(g.name) IN (${SENSITIVE.map(() => '?').join(',')})) LIMIT 3000`).all(...SENSITIVE) as Row[]; } catch { rows = []; } }
+      try { rows = shareable(t.db); } catch { /* one person's library that cannot be read never hides the others */ }
       for (const r of rows) {
         const k = `${t.user.id}:${r.id}`;
         if (rated.has(k) || hiddenFor(t.user.id, r.id as number, viewer)) continue;
@@ -108,7 +111,7 @@ export function registerCommunity(app: FastifyInstance, x: Ctx) {
     const u = me(req);
     const t = parse((req.params as Row).token);
     const owner = t ? x.tenants.get(t.owner) : null;
-    if (!t || !owner || t.owner === u.id || !communityPrefs(owner.db).optIn || hiddenFor(t.owner, t.photo, u.id)) return rep.code(404).send({ error: 'Not found' });
+    if (!t || !owner || t.owner === u.id || !shareable(owner.db, t.photo).length || hiddenFor(t.owner, t.photo, u.id)) return rep.code(404).send({ error: 'Not found' });
     const row = owner.db.prepare('SELECT hash FROM photos WHERE id = ? AND missing = 0').get(t.photo) as { hash: string } | undefined;
     const f = derivPath(owner.cfg, t.photo, 'preview');
     if (!row || !(await ensureDeriv(owner.db, owner.cfg, t.photo, 'preview'))) return rep.code(404).send({ error: 'No preview' });
@@ -121,7 +124,7 @@ export function registerCommunity(app: FastifyInstance, x: Ctx) {
     const t = parse(b.token);
     const rating = Math.round(Number(b.rating));
     const owner = t ? x.tenants.get(t.owner) : null;
-    if (!t || !owner || t.owner === u.id || !(rating >= 1 && rating <= 5) || !communityPrefs(owner.db).optIn || hiddenFor(t.owner, t.photo, u.id)) return rep.code(400).send({ error: 'That rating cannot be saved.' });
+    if (!t || !owner || t.owner === u.id || !(rating >= 1 && rating <= 5) || !shareable(owner.db, t.photo).length || hiddenFor(t.owner, t.photo, u.id)) return rep.code(400).send({ error: 'That rating cannot be saved.' });
     const note = communityPrefs(owner.db).written && typeof b.note === 'string' && b.note.trim() ? b.note.trim().slice(0, 500) : null;
     sys.prepare('DELETE FROM community_ratings WHERE owner = ? AND photo = ? AND reviewer = ?').run(t.owner, t.photo, u.id);
     sys.prepare('INSERT INTO community_ratings (owner, photo, reviewer, rating, note, ts) VALUES (?,?,?,?,?,?)').run(t.owner, t.photo, u.id, rating, note, new Date().toISOString());
