@@ -149,9 +149,11 @@ function Shell() {
  */
 export function App() {
   const loc = useLocation();
-  const { me } = useStore();
+  const { me, meFailed } = useStore();
   if (AUTH_PATHS.test(loc.pathname)) return <AuthApp />;
   if (loc.pathname.startsWith('/s/')) return <Routes><Route path="/s/:token" element={<SharePage />} /><Route path="*" element={<SharePage />} /></Routes>;
+  // Nothing of the app until it is known who this is: its requests are refused while two-factor is pending, and CrowdSec bans a burst of refusals.
+  if (!me && !meFailed) return null;
   if (me?.mfa?.required && !me.mfa.verified) return <TwoFactorGate />;
   if (me?.role === 'guest') return <GuestHome />; // a guest has no library, so none of the app
   return <LayoutPreferencesProvider><Shell /></LayoutPreferencesProvider>;
