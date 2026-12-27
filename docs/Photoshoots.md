@@ -16,6 +16,6 @@ Photoshoot pages have a Share button for independent links, permissions, expiry,
 
 ## Shoot actions
 
-Open the **⋯** menu in a shoot’s header for **Analyze with AI** or **Delete entire shoot**. Deletion uses an in-app confirmation that explains the photo count and effects: the shoot and all its photos leave Frames, reviews/tags/composition placements are removed, and shoot share links stop working. Original files stay untouched; recovery follows the configured retention period. Cancel or Escape leaves the shoot unchanged.
+Open the **⋯** menu in a shoot’s header for **✦ Analyze shoot with AI** or **Delete entire shoot**. The analysis looks at every photograph in that shoot again, including ones already analysed, and at no others; on a paid AI service that is one request per photograph. It shows only while AI is on, and starts after any analysis already running. Tags you accepted or rejected are kept, and new suggestions wait in To do. Deletion uses an in-app confirmation that explains the photo count and effects: the shoot and all its photos leave Frames, reviews/tags/composition placements are removed, and shoot share links stop working. Original files stay untouched; recovery follows the configured retention period. Cancel or Escape leaves the shoot unchanged.
 
 Press **A** on Home to go to Shoots with **Add photos** already open. The upload request waits for storage settings to load, so it also works on a cold page load. **A** on Shoots opens the same modal in place.

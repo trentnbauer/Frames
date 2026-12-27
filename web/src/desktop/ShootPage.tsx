@@ -19,7 +19,7 @@ export function ShootPage() {
   const { id } = useParams();
   const nav = useNavigate();
   const { openNew } = useUi();
-  const { refreshSummary } = useStore();
+  const { refreshSummary, settings } = useStore();
   const shoot = useApi<Shoot>(`/shoots/${id}`);
   const list = useApi<{ photos: PhotoLite[] }>(`/photos?shoot=${id}`);
   const all = useApi<Shoot[]>('/shoots');
@@ -56,11 +56,13 @@ export function ShootPage() {
   const protect = async (on: boolean) => { setErr(''); setMenu(false); try { await api(`/shoots/${s.id}`, { method: 'PATCH', body: { protected: on } }); shoot.reload(); toast.say(on ? `“${title}” is protected from deletion` : 'Protection turned off'); } catch (e) { setErr((e as Error).message); } };
   const makePrivate = async (on: boolean) => { setErr(''); setMenu(false); try { await api(`/shoots/${s.id}`, { method: 'PATCH', body: { private: on } }); shoot.reload(); toast.say(on ? `“${title}” is private: only an AI on your own network looks at its photographs` : `“${title}” is no longer private`); } catch (e) { setErr((e as Error).message); } };
   const remove = async (photos: 'orphan' | 'delete') => { setConfirm(false); try { await api(`/shoots/${s.id}${photos === 'orphan' ? '?photos=orphan' : ''}`, { method: 'DELETE' }); refreshSummary(); nav('/library', { replace: true }); } catch (e) { setErr((e as Error).message); } };
+  const analyse = async () => { setErr(''); setMenu(false); try { await api('/ai/run', { method: 'POST', body: { photoIds: photos.map((p) => p.id) } }); toast.say(`Analyzing ${photos.length} ${photos.length === 1 ? 'photograph' : 'photographs'} with AI`); } catch (e) { setErr((e as Error).message); } };
   const flip = (pid: number) => setPicked((c) => { const n = new Set(c); if (n.has(pid)) n.delete(pid); else n.add(pid); return n; });
   const pill = { display: 'inline-flex', alignItems: 'center', gap: 8, height: 40, padding: '0 18px', borderRadius: 999, boxShadow: 'inset 0 0 0 1px var(--outline)', fontSize: 14, whiteSpace: 'nowrap' } as const;
   const menuItems: { label: string; sub?: string; fg?: string; sep?: boolean; go: () => void }[] = [
     ...(picked.size === 1 ? [{ label: 'Make the selected photograph the cover', go: async () => { setMenu(false); try { await api(`/shoots/${s.id}`, { method: 'PATCH', body: { coverId: [...picked][0] } }); shoot.reload(); toast.say('Cover changed'); } catch (e) { setErr((e as Error).message); } } }] : []),
     { label: 'Use the highest rated photograph as the cover', go: async () => { setMenu(false); try { await api(`/shoots/${s.id}`, { method: 'PATCH', body: { coverId: null } }); shoot.reload(); toast.say('The cover is the highest rated photograph'); } catch (e) { setErr((e as Error).message); } } },
+    ...(settings && settings.ai !== 'off' && photos.length ? [{ label: '✦ Analyze shoot with AI', sub: 'Describes and tags every photograph in this shoot, even ones already done.', go: analyse }] : []),
     { label: s.private ? 'Make not private' : 'Make private', sub: s.private ? 'Private: only an AI on your own network sees its photographs.' : 'Only an AI on your own network will see its photographs.', go: () => makePrivate(!s.private) },
     { sep: true, label: 'Delete shoot…', sub: s.protected ? 'Protected. Turn off protection to delete it.' : 'Keep its photographs, or delete them with it.', fg: s.protected ? 'var(--faint)' : 'var(--danger)', go: () => { setMenu(false); if (s.protected) toast.say('This shoot is protected. Turn off protection to delete it.'); else setConfirm(true); } },
   ];

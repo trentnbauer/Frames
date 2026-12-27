@@ -45,5 +45,19 @@ it('persists automatic-analysis opt-out while imports and manual analysis keep w
     expect((await a.raw('POST','/api/ai/run?wait=1',{})).body.pending).toBe(0);
     expect(calls).toBe(5);
 
+    // Chosen photographs (a shoot, a selection) leave other waiting photographs alone.
+    fs.writeFileSync(env.lib+'/fifth.jpg',await jpg(svg(360,200,'#773399','#ffeeff',[.5,.6])));
+    await a.scan();
+    expect((await a.raw('POST','/api/ai/run?wait=1',{photoIds:[photo.id]})).body).toMatchObject({done:1,pending:1});
+    expect(calls).toBe(6);
+    // Asked for during another run, they wait their turn rather than being missed.
+    hold=true;
+    await a.raw('POST','/api/ai/run',{});
+    await expect.poll(()=>calls).toBe(7);
+    const queued=a.raw('POST','/api/ai/run?wait=1',{photoIds:[photo.id]});
+    await expect.poll(async()=>(await a.get('/api/ai/status')).body.pending).toBe(2);
+    hold=false;release?.();
+    expect((await queued).body).toMatchObject({running:false,pending:0,done:1});
+    expect(calls).toBe(8);
   } finally { release?.(); await env.app.close();await new Promise<void>(resolve=>model.close(()=>resolve()));cleanup(env); }
 });

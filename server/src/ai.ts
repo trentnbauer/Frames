@@ -251,21 +251,24 @@ export function createAiWorker(db: DB, cfg: Cfg) {
   // Asking for a run while one is going returns that same run, so callers that wait really wait for it.
   let current: Promise<AiState> | null = null;
   let automatic = false;
-  function run(options: { automatic?: boolean } = {}): Promise<AiState> {
+  // Asking for chosen photographs (`only`) never touches others that are waiting, and takes its turn after a run already going.
+  function run(options: { automatic?: boolean; only?: number[] } = {}): Promise<AiState> {
     if (options.automatic && !loadSettings(db).aiAutoAnalyse) return current ?? Promise.resolve(state);
-    if (!current) {
-      automatic = options.automatic === true;
-      current = go().finally(() => { current = null; });
+    if (!current || options.only) {
+      const start = () => { automatic = options.automatic === true; return go(options.only); };
+      const next: Promise<AiState> = (current ? current.catch(() => undefined).then(start) : start()).finally(() => { if (current === next) current = null; });
+      current = next;
     } else if (!options.automatic) automatic = false; // An explicit request promotes an automatic run to manual.
     return current;
   }
-  async function go(): Promise<AiState> {
+  async function go(only?: number[]): Promise<AiState> {
     const c = aiConfig(db);
     if (!c) return state;
     state.running = true; state.done = 0; state.failed = 0; state.lastError = null;
     try {
       const hide = aiHiddenFilter(db); // photographs with a hidden tag are never sent
-      const ids = (db.prepare(`SELECT id FROM photos WHERE has_derivs = 1 AND missing = 0 AND (ai_status IS NULL OR (ai_status = 'error' AND ai_attempts < ${MAX_ATTEMPTS}))${hide.sql} ORDER BY id`).all(...hide.args) as { id: number }[]).map((r) => r.id);
+      const chosen = only && new Set(only);
+      const ids = (db.prepare(`SELECT id FROM photos WHERE has_derivs = 1 AND missing = 0 AND (ai_status IS NULL OR (ai_status = 'error' AND ai_attempts < ${MAX_ATTEMPTS}))${hide.sql} ORDER BY id`).all(...hide.args) as { id: number }[]).map((r) => r.id).filter((id) => !chosen || chosen.has(id));
       state.total = ids.length;
       for (const id of ids) {
         await waitIdle(db); // "Heavy jobs run: when idle"
