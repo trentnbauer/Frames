@@ -48,17 +48,11 @@ export async function dHash(input: Buffer | string): Promise<string> {
   return out;
 }
 
-const POP = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
-export function hamming(a: string, b: string): number {
-  let d = 0;
-  for (let i = 0; i < 16; i++) d += POP[parseInt(a[i], 16) ^ parseInt(b[i], 16)];
-  return d;
-}
-
 /** For comparing many hashes: parse once, then count differing bits with integer maths. */
 export const hashInts = (h: string): [number, number] => [parseInt(h.slice(0, 8), 16) >>> 0, parseInt(h.slice(8, 16), 16) >>> 0];
-const pop32 = (v: number) => { v -= (v >>> 1) & 0x55555555; v = (v & 0x33333333) + ((v >>> 2) & 0x33333333); return (((v + (v >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; };
-export const hammingInts = (a: [number, number], b: [number, number]) => pop32((a[0] ^ b[0]) >>> 0) + pop32((a[1] ^ b[1]) >>> 0);
+export const pop32 = (v: number) => { v -= (v >>> 1) & 0x55555555; v = (v & 0x33333333) + ((v >>> 2) & 0x33333333); return (((v + (v >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; };
+export const hammingInts = (a: [number, number], b: [number, number]) => pop32(a[0] ^ b[0]) + pop32(a[1] ^ b[1]);
+export const hamming = (a: string, b: string) => hammingInts(hashInts(a), hashInts(b));
 
 export async function analyseLocal(input: Buffer | string): Promise<Local> {
   const dhash = await dHash(input);
@@ -98,18 +92,23 @@ export async function analyseLocal(input: Buffer | string): Promise<Local> {
   };
 }
 
+/** Keeps what is worked out from an object for as long as the object lives: one photograph is compared with thousands of others. */
+const remember = <K extends object, V>(work: (k: K) => V) => { const m = new WeakMap<K, V>(); return (k: K): V => { let v = m.get(k); if (v === undefined) m.set(k, v = work(k)); return v; }; };
+
 const rgbOf = (h: string): [number, number, number] => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 
+const rgbsOf = remember((p: Swatch[]) => p.map((s) => rgbOf(s.hex)));
 /** 0 = same palette, 1 = opposite. Each colour is matched to the closest colour in the other palette. */
 export function paletteDistance(a: Swatch[], b: Swatch[]): number {
   if (!a.length || !b.length) return 1;
   const one = (x: Swatch[], y: Swatch[]) => {
+    const xs = rgbsOf(x), ys = rgbsOf(y);
     let total = 0, w = 0;
-    for (const s of x) {
-      const [r, g, bl] = rgbOf(s.hex);
+    for (let i = 0; i < x.length; i++) {
+      const s = xs[i];
       let best = Infinity;
-      for (const t of y) { const [r2, g2, b2] = rgbOf(t.hex); best = Math.min(best, Math.hypot(r - r2, g - g2, bl - b2)); }
-      total += (best / 441.7) * s.pct; w += s.pct;
+      for (const t of ys) best = Math.min(best, (s[0] - t[0]) ** 2 + (s[1] - t[1]) ** 2 + (s[2] - t[2]) ** 2);
+      total += (Math.sqrt(best) / 441.7) * x[i].pct; w += x[i].pct;
     }
     return w ? total / w : 1;
   };
@@ -118,9 +117,11 @@ export function paletteDistance(a: Swatch[], b: Swatch[]): number {
 
 export type Feat = { dhash: string | null; palette: Swatch[]; brightness: number | null; embedding?: Float32Array | null };
 
+const squares = remember((v: Float32Array) => { let n = 0; for (let i = 0; i < v.length; i++) n += v[i] * v[i]; return n; });
 export function cosine(a: Float32Array, b: Float32Array): number {
-  let d = 0, na = 0, nb = 0;
-  for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+  const na = squares(a), nb = squares(b);
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d += a[i] * b[i];
   return na && nb ? d / Math.sqrt(na * nb) : 0;
 }
 

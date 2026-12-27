@@ -21,16 +21,21 @@ export function registerTodo(app: FastifyInstance, x: Ctx) {
   /** Photographs hidden from To do (the Hide button on one in a protected shoot, which cannot be removed). */
   const hidden = () => new Set((all("SELECT photo_id FROM dismissed WHERE kind = 'todo'") as Row[]).map((r) => r.photo_id as number));
 
+  /** Photographs whose AI description is waiting for a yes or no, newest first (nobody is asked when that reason is off, so nothing is read then). */
+  const aiDescribed = (): number[] => (loadSettings(db).todoReasons.includes('description') ? all("SELECT id, ai_json FROM photos WHERE missing = 0 AND ai_status = 'done' AND description = '' AND ai_json LIKE '%description%' ORDER BY id DESC") as Row[] : [])
+    .filter((r) => { try { const a = JSON.parse(r.ai_json as string); return !!a.description && !a.descriptionRejected; } catch { return false; } })
+    .map((r) => r.id as number);
+
   /**
    * What each photograph still needs, for the one-at-a-time view: its tags (a suggestion to approve, or none yet), its place,
    * its camera when that reason is enabled, and its description (an AI one to approve; a missing one is only asked for on a photograph that is on the list for something else, so
    * a library full of undescribed photographs does not become a to-do list of thousands). Newest first.
    */
   type Need = { tags: boolean; place: boolean; desc: boolean; camera: boolean; lens: boolean };
-  const needs = (): { id: number; need: Need }[] => {
+  const needs = (described = aiDescribed()): { id: number; need: Need }[] => {
     const on = new Set(loadSettings(db).todoReasons);
-    const gone = hidden();
-    const rows = all(`SELECT p.id, p.place, p.description, p.ai_json, p.ai_status, p.camera, p.lens,
+    const gone = hidden(), waiting = new Set(described);
+    const rows = all(`SELECT p.id, p.place, p.description, p.camera, p.lens,
       EXISTS (SELECT 1 FROM tags t WHERE t.photo_id = p.id AND t.source = 'ai' AND t.accepted = 0) AS pend,
       EXISTS (SELECT 1 FROM tags t WHERE t.photo_id = p.id AND t.kind = 'tag' AND t.accepted = 1) AS hasTag
       FROM photos p WHERE p.missing = 0 ORDER BY p.id DESC`) as Row[];
@@ -41,15 +46,13 @@ export function registerTodo(app: FastifyInstance, x: Ctx) {
       const lens = on.has('lens') && !String(r.lens ?? '').trim();
       const camera = on.has('camera') && !String(r.camera ?? '').trim();
       const place = on.has('location') && !String(r.place ?? '').trim();
-      let aiDesc = false;
-      if (r.description === '' && r.ai_status === 'done' && r.ai_json) { try { const a = JSON.parse(r.ai_json as string); aiDesc = !!a.description && !a.descriptionRejected; } catch { /* unreadable */ } }
-      const desc = on.has('description') && (aiDesc || ((tags || place || camera || lens) && r.description === ''));
+      const desc = on.has('description') && (waiting.has(r.id as number) || ((tags || place || camera || lens) && r.description === ''));
       if (tags || place || desc || camera || lens) out.push({ id: r.id as number, need: { tags, place, desc, camera, lens } });
     }
     return out;
   };
 
-  const todo = (): TodoItem[] => {
+  const todo = (pendingDesc: number[]): TodoItem[] => {
     const st = loadSettings(db);
     const on = new Set(st.todoReasons);
     const items: TodoItem[] = [];
@@ -65,9 +68,6 @@ export function registerTodo(app: FastifyInstance, x: Ctx) {
 
     // AI suggestions waiting for a yes or no: suggested tags and a suggested description.
     const pendingTags = new Set(ids("SELECT DISTINCT p.id FROM photos p JOIN tags t ON t.photo_id = p.id WHERE p.missing = 0 AND t.source = 'ai' AND t.accepted = 0 ORDER BY p.id DESC"));
-    const pendingDesc = (all("SELECT id, ai_json FROM photos WHERE missing = 0 AND ai_status = 'done' AND description = '' AND ai_json LIKE '%description%' ORDER BY id DESC") as Row[])
-      .filter((r) => { try { const a = JSON.parse(r.ai_json as string); return !!a.description && !a.descriptionRejected; } catch { return false; } })
-      .map((r) => r.id as number);
     if (on.has('tags')) add('ai-tags', 'Approve the AI’s suggested tags', 'The AI suggested these. Nothing is kept until you accept it.', [...pendingTags]);
     if (on.has('description')) add('ai-description', 'Approve the AI’s suggested descriptions', 'A suggested description is shown on the photograph’s page until you accept or reject it.', pendingDesc);
 
@@ -159,9 +159,9 @@ export function registerTodo(app: FastifyInstance, x: Ctx) {
   });
 
   app.get('/api/todo', async () => {
-    const items = todo();
+    const described = aiDescribed(), items = todo(described);
     // The navigation badge counts unique photographs, not individual missing details.
-    const photos = new Set(needs().map((photo) => photo.id));
+    const photos = new Set(needs(described).map((photo) => photo.id));
     for (const id of items.find((item) => item.key === 'delete')?.ids ?? []) photos.add(id);
     // A group of near-duplicates counts as one thing to do, and a cloud account that needs reconnecting as one each.
     const things = photos.size + (items.find((item) => item.key === 'cloud')?.count ?? 0) + (items.find((item) => item.key === 'duplicates')?.count ?? 0);
@@ -171,7 +171,8 @@ export function registerTodo(app: FastifyInstance, x: Ctx) {
   // The one-at-a-time list: each photograph that needs something, and what.
   app.get('/api/todo/walk', async () => {
     const list = needs().slice(0, 2000);
-    const info = (id: number) => one('SELECT p.id, p.title, p.w, p.h, sh.name AS shoot, sh.place AS shootPlace FROM photos p JOIN shoots sh ON sh.id = p.shoot_id WHERE p.id = ?', id) as Row;
+    const read = db.prepare('SELECT p.id, p.title, p.w, p.h, sh.name AS shoot, sh.place AS shootPlace FROM photos p JOIN shoots sh ON sh.id = p.shoot_id WHERE p.id = ?');
+    const info = (id: number) => read.get(id) as Row;
     const photos = list.map((n) => { const p = info(n.id); return { id: n.id, title: p.title as string, ar: p.w && p.h ? (p.w as number) / (p.h as number) : 1.5, shoot: p.shoot as string, shootPlace: p.shootPlace as string, need: n.need }; });
     return { photos, things: photos.reduce((n, p) => n + (p.need.tags ? 1 : 0) + (p.need.place ? 1 : 0) + (p.need.desc ? 1 : 0) + (p.need.camera ? 1 : 0) + (p.need.lens ? 1 : 0), 0) };
   });

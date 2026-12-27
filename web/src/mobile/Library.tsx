@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { api, imgUrl, useApi } from '../api';
+import { api, useApi } from '../api';
+import { LazyThumb } from '../components/bits';
 import { AddPhotosModal } from '../components/AddPhotos';
 import { CompPicker } from '../components/AddToComposition';
 import { usePinchColumns } from '../thumbZoom';
@@ -46,10 +47,14 @@ export function MobileLibrary() {
   useScrollRestore(!!list.data && !!shoots.data);
   const aiIds = useMemo(() => new Set(todoItems.filter((i) => i.key === 'ai-tags' || i.key === 'ai-description').flatMap((i) => i.ids ?? [])), [todoItems]);
   const photos = (list.data?.photos ?? []).filter((p) => (filter === 'ai' ? aiIds.has(p.id) : filter === 'noplace' ? p.lat === null && !p.place : filter === 'noshoot' ? p.orphaned : true));
-  const shootName = (id: number) => shoots.data?.find((s) => s.id === id)?.name ?? 'Photos';
+  const names = new Map((shoots.data ?? []).map((s) => [s.id, s.name]));
+  const shootName = (id: number) => names.get(id) ?? 'Photos';
+  const byShoot = new Map<number, PhotoLite[]>();
+  for (const p of photos) { const l = byShoot.get(p.shootId); if (l) l.push(p); else byShoot.set(p.shootId, [p]); }
+  const inShoot = (s: Shoot) => byShoot.get(s.id) ?? [];
   const orphans = photos.filter((p) => p.orphaned);
   // A search shows every match together, not split by shoot.
-  const groups = q ? (photos.length ? [{ s: { id: 0, name: `Results for “${q}”`, dates: '' } as Shoot, ps: [...orphans, ...(shoots.data ?? []).flatMap((s) => photos.filter((p) => p.shootId === s.id))] }] : []) : [...(orphans.length ? [{ s: { id: 0, name: 'No shoot', dates: '' } as Shoot, ps: orphans }] : []), ...(shoots.data ?? []).map((s) => ({ s, ps: photos.filter((p) => p.shootId === s.id) })).filter((g) => g.ps.length)];
+  const groups = q ? (photos.length ? [{ s: { id: 0, name: `Results for “${q}”`, dates: '' } as Shoot, ps: [...orphans, ...(shoots.data ?? []).flatMap(inShoot)] }] : []) : [...(orphans.length ? [{ s: { id: 0, name: 'No shoot', dates: '' } as Shoot, ps: orphans }] : []), ...(shoots.data ?? []).map((s) => ({ s, ps: inShoot(s) })).filter((g) => g.ps.length)];
   const flip = (id: number) => setSel((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const ids = [...sel];
   const done = (msg: string) => { setSheet(null); setSelecting(false); setSel(new Set()); setNote(msg); list.reload(); shoots.reload(); refreshSummary(); window.setTimeout(() => setNote(''), 2600); };
@@ -96,7 +101,8 @@ export function MobileLibrary() {
               {ps.map((p) => {
                 const on = sel.has(p.id);
                 return (
-                  <button key={p.id} onClick={() => { if (selecting) flip(p.id); else { setPhotoWalk(ps.map((x) => x.id)); nav(`/photo/${p.id}?in=list`); } }} aria-label={p.title || p.file} aria-pressed={selecting ? on : undefined} style={{ position: 'relative', flex: `${(p.ar || 1).toFixed(3)} 1 calc(${(p.ar || 1).toFixed(3)} * 100vw / ${pinch.cols})`, aspectRatio: String(p.ar || 1), background: `url(${imgUrl(p.id, 'thumb')}) center/cover var(--surface)`, outline: on ? '2px solid var(--text)' : 'none', outlineOffset: -2 }}>
+                  <button key={p.id} onClick={() => { if (selecting) flip(p.id); else { setPhotoWalk(ps.map((x) => x.id)); nav(`/photo/${p.id}?in=list`); } }} aria-label={p.title || p.file} aria-pressed={selecting ? on : undefined} style={{ position: 'relative', flex: `${(p.ar || 1).toFixed(3)} 1 calc(${(p.ar || 1).toFixed(3)} * 100vw / ${pinch.cols})`, aspectRatio: String(p.ar || 1), background: 'var(--surface)', outline: on ? '2px solid var(--text)' : 'none', outlineOffset: -2 }}>
+                    <LazyThumb id={p.id} />
                     {!selecting && !p.orphaned && shootName(p.shootId) !== 'Photos' && <span style={{ position: 'absolute', left: 6, bottom: 6, height: 18, maxWidth: 'calc(100% - 12px)', display: 'inline-flex', alignItems: 'center', padding: '0 7px', borderRadius: 999, background: 'rgba(20,20,19,.82)', color: '#efede8', fontSize: 10.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shootName(p.shootId)}</span>}
                     {!selecting && filter === 'ai' && <span aria-label="AI suggestions waiting" style={{ position: 'absolute', right: 6, bottom: 6, height: 18, display: 'inline-flex', alignItems: 'center', padding: '0 7px', borderRadius: 999, background: 'rgba(20,20,19,.82)', color: '#efede8', fontSize: 10.5 }}>✦</span>}
                     {selecting && <span style={{ position: 'absolute', top: 6, left: 6, width: 22, height: 22, borderRadius: '50%', background: on ? '#efede8' : 'rgba(0,0,0,.25)', boxShadow: 'inset 0 0 0 1.5px #fff', display: 'grid', placeItems: 'center', color: '#0d0d0d', fontSize: 12, fontWeight: 600 }}>{on ? '✓' : ''}</span>}
@@ -113,11 +119,11 @@ export function MobileLibrary() {
       {view === 'shoots' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 26, padding: '18px 20px 0' }}>
           {(shoots.data ?? []).filter((s) => !qText.trim() || s.name.toLowerCase().includes(qText.trim().toLowerCase()) || s.place.toLowerCase().includes(qText.trim().toLowerCase())).map((s) => {
-            const covers = [s.coverId, ...(photos.filter((p) => p.shootId === s.id && p.id !== s.coverId).slice(0, 2).map((p) => p.id))];
+            const covers = [s.coverId, ...(inShoot(s).filter((p) => p.id !== s.coverId).slice(0, 2).map((p) => p.id))];
             return (
               <button key={s.id} onClick={() => nav(`/shoots/${s.id}`)} style={{ display: 'flex', flexDirection: 'column', gap: 10, textAlign: 'left' }}>
                 <div style={{ width: '100%', height: 178, borderRadius: 12, overflow: 'hidden', display: 'grid', gridTemplateColumns: '2fr 1fr', gridTemplateRows: '1fr 1fr', gap: 2 }}>
-                  {[0, 1, 2].map((k) => <div key={k} style={{ gridRow: k === 0 ? '1 / 3' : undefined, background: covers[k] ? `url(${imgUrl(covers[k]!, 'thumb')}) center/cover var(--surface)` : 'var(--surface)' }} />)}
+                  {[0, 1, 2].map((k) => <div key={k} style={{ gridRow: k === 0 ? '1 / 3' : undefined, position: 'relative', background: 'var(--surface)' }}>{covers[k] ? <LazyThumb id={covers[k]!} /> : null}</div>)}
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>

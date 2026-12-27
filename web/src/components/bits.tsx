@@ -23,6 +23,12 @@ export function Img({ p, kind = 'thumb', className = '', style }: { p: P; kind?:
   return <img className={'ph ' + className} src={imgUrl(p.id, kind, p.share)} alt="" loading="lazy" onError={() => setFailed(true)} style={{ ...st, objectFit: 'cover' }} />;
 }
 
+/**
+ * A thumbnail that fills its (positioned) parent, for grids. A CSS background is fetched at once however far down the page it is, so a
+ * library of thousands would ask for every picture on opening; this is fetched as it is scrolled to.
+ */
+export const LazyThumb = ({ id }: { id: number }) => <img src={imgUrl(id, 'thumb')} alt="" loading="lazy" decoding="async" draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit', pointerEvents: 'none' }} />;
+
 /** Contained, never cropped. The parent sets --fit-h (the height available to the photo). */
 export function Fit({ p, className }: { p: P; className?: string }) {
   return <Img p={p} kind="preview" className={className} style={{ width: `min(100%, calc(var(--fit-h) * ${p.ar}))`, height: 'auto' }} />;

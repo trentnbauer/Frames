@@ -1,6 +1,7 @@
 import { useWheelSize } from '../thumbZoom';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api';
+import { LazyThumb } from '../components/bits';
 import { CompPicker } from '../components/AddToComposition';
 import { BulkEdit } from '../components/BulkEdit';
 import { WarningIcon } from '../components/WarningIcon';
@@ -59,7 +60,8 @@ export function JustifiedGrid({ photos, selecting, picked, onClick, due, badge }
       {photos.map((p) => {
         const on = picked.has(p.id), ar = p.ar || 1.5;
         return (
-          <button key={p.id} onClick={() => onClick(p)} aria-label={p.title || p.file} aria-pressed={selecting ? on : undefined} style={{ position: 'relative', flex: `${ar.toFixed(3)} 1 ${Math.round(ar * size)}px`, aspectRatio: String(ar), borderRadius: 4, background: `url(${imgUrl(p.id, 'thumb')}) center/cover var(--surface)`, outline: on ? '2px solid var(--text)' : 'none', outlineOffset: -2 }}>
+          <button key={p.id} onClick={() => onClick(p)} aria-label={p.title || p.file} aria-pressed={selecting ? on : undefined} style={{ position: 'relative', flex: `${ar.toFixed(3)} 1 ${Math.round(ar * size)}px`, aspectRatio: String(ar), borderRadius: 4, background: 'var(--surface)', outline: on ? '2px solid var(--text)' : 'none', outlineOffset: -2 }}>
+            <LazyThumb id={p.id} />
             {selecting && <b style={{ position: 'absolute', top: 8, left: 8, width: 22, height: 22, borderRadius: '50%', background: on ? '#efede8' : 'rgba(0,0,0,.35)', boxShadow: 'inset 0 0 0 2px #efede8', color: '#0d0d0d', fontSize: 12, lineHeight: '22px', textAlign: 'center', fontWeight: 500 }}>{on ? '✓' : ''}</b>}
             {(badge ? badge(p) : due(p) && 'Due') && <span style={{ position: 'absolute', left: 6, bottom: 6, maxWidth: 'calc(100% - 12px)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11, background: 'rgba(0,0,0,.62)', padding: '2px 7px', borderRadius: 999, color: '#efede8' }}>{badge ? badge(p) : 'Due'}</span>}
           </button>

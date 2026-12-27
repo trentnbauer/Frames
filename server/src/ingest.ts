@@ -318,7 +318,7 @@ export async function scan(db: DB, cfg: Cfg, onProgress?: (done: number, total: 
   // Files already known: did the image change, or did its sidecar?
   for (const k of known.filter(item=>!onlyFiles||onlyFiles.includes(item.path))) {
     try {
-      const st = fs.statSync(k.path);
+      const st = await fs.promises.stat(k.path); // waits between files, so that a scan of a big library does not hold up everyone else
       const m = Math.floor(st.mtimeMs);
       if (k.mtime === null) {
         db.prepare('UPDATE photos SET mtime = ? WHERE id = ?').run(m, k.id); // first scan since this was added to Frames

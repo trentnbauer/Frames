@@ -1,7 +1,8 @@
 import { usePinchColumns } from '../thumbZoom';
 import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { api, imgUrl, useApi } from '../api';
+import { api, useApi } from '../api';
+import { LazyThumb } from '../components/bits';
 import { AddPhotosModal } from '../components/AddPhotos';
 import { SharePanel } from '../components/SharePanel';
 import { Sheet } from '../components/Sheet';
@@ -56,7 +57,8 @@ export function MobileShoot() {
       </div>
       <div {...pinch.handlers} style={{ display: 'flex', flexWrap: 'wrap', gap: 2, paddingBottom: 130, ...pinch.style }}>
         {photos.map((p) => (
-          <button key={p.id} onClick={() => nav(`/photo/${p.id}`)} aria-label={p.title || p.file} style={{ position: 'relative', flex: `${(p.ar || 1).toFixed(3)} 1 calc(${(p.ar || 1).toFixed(3)} * 100vw / ${pinch.cols})`, aspectRatio: String(p.ar || 1), background: `url(${imgUrl(p.id, 'thumb')}) center/cover var(--surface)` }}>
+          <button key={p.id} onClick={() => nav(`/photo/${p.id}`)} aria-label={p.title || p.file} style={{ position: 'relative', flex: `${(p.ar || 1).toFixed(3)} 1 calc(${(p.ar || 1).toFixed(3)} * 100vw / ${pinch.cols})`, aspectRatio: String(p.ar || 1), background: 'var(--surface)' }}>
+            <LazyThumb id={p.id} />
             {!!p.nextReviewAt && p.nextReviewAt <= now && <span style={{ position: 'absolute', left: 6, bottom: 6, height: 18, display: 'inline-flex', alignItems: 'center', padding: '0 7px', borderRadius: 999, background: 'rgba(20,20,19,.82)', color: '#efede8', fontSize: 10.5 }}>Due</span>}
           </button>
         ))}
