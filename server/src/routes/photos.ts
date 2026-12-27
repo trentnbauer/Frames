@@ -3,7 +3,7 @@ import { DUE_REVIEW_SQL } from '../reviewEligibility.js';
 import { discoverPhotoGear } from '../gearDiscoveries.js';
 import type { FastifyInstance } from 'fastify';
 import { searchWords } from '../searchWords.js';
-import { COLOR_NAMES, hammingInts, hashInts, similarity, type Feat, type Swatch } from '../analysis.js';
+import { COLOR_NAMES, hashInts, pop32, similarity, type Feat, type Swatch } from '../analysis.js';
 import { suggestFilters, aiConfig, aiConfigsFor, tryEach, embedText, fromBlob, parseQuery } from '../ai.js';
 import { cosine } from '../analysis.js';
 import type { Ctx, Row } from '../ctx.js';
@@ -23,6 +23,9 @@ export function loadFeatures(x: Ctx, ids?: number[]): Map<number, F> {
   const rows = x.all(`SELECT id, shoot_id, parent_id, w, h, dhash, palette, brightness, embedding FROM photos${ids ? ` WHERE id IN (${ids.map(Number).join(',') || 'NULL'})` : ''}`);
   return new Map(rows.map((r) => [r.id, { id: r.id, shootId: r.shoot_id, parentId: r.parent_id, w: r.w, h: r.h, dhash: r.dhash, palette: (r.palette ? JSON.parse(r.palette) : []) as Swatch[], brightness: r.brightness, embedding: fromBlob(r.embedding) }]));
 }
+
+/** The columns of `photos p` for a list: all but the AI's answer and its embedding, which are most of a row's size and are never listed. */
+export const listColumns = (x: Ctx) => x.all('PRAGMA table_info(photos)').map((c) => c.name as string).filter((c) => c !== 'ai_json' && c !== 'embedding').map((c) => `p.${c}`).join(', ');
 
 const haversineKm = (a: number, b: number, c: number, d: number) => {
   const r = Math.PI / 180, dLat = (c - a) * r, dLon = (d - b) * r;
@@ -46,23 +49,26 @@ export function nearDuplicateGroups(x: Ctx): number[][] {
   const sig = JSON.stringify([one('SELECT COUNT(*) n, MAX(id) m, SUM(missing) g, SUM(parent_id IS NOT NULL) v, COUNT(dhash) h FROM photos'), one('SELECT COUNT(*) n FROM dup_ignored')]);
   const hit = dupCache.get(x.db);
   if (hit && hit.sig === sig) return hit.groups;
-    const present = new Set((all('SELECT id FROM photos WHERE missing = 0') as Row[]).map((r) => r.id as number));
-    const f = [...loadFeatures(x).values()].filter((o) => o.dhash && present.has(o.id));
-    const ints = new Map(f.map((o) => [o.id, hashInts(o.dhash!)]));
-    const ignored = new Set(all('SELECT a, b FROM dup_ignored').map((r) => `${r.a}-${r.b}`));
-    const parent = new Map<number, number>();
-    const find = (a: number): number => { let r = a; while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!; return r; };
-    for (const o of f) parent.set(o.id, o.id);
-    for (let i = 0; i < f.length; i++) {
-      for (let j = i + 1; j < f.length; j++) {
-        const a = f[i], b = f[j];
-        if (a.parentId === b.id || b.parentId === a.id || (a.parentId && a.parentId === b.parentId)) continue; // already linked as variants
-        if (ignored.has(`${Math.min(a.id, b.id)}-${Math.max(a.id, b.id)}`)) continue;
-        if (hammingInts(ints.get(a.id)!, ints.get(b.id)!) <= NEAR) parent.set(find(a.id), find(b.id));
-      }
+  // Every pair is compared, 200 million of them for 20,000 photographs, while the server can do nothing else: so plain integer arrays, and the
+  // rare rules (already linked, ignored) are looked at only for the few pairs that are close.
+  const f = all("SELECT id, parent_id, dhash FROM photos WHERE missing = 0 AND dhash != '' ORDER BY id") as { id: number; parent_id: number | null; dhash: string }[];
+  const hi = new Int32Array(f.length), lo = new Int32Array(f.length), parent = Int32Array.from(f.keys());
+  f.forEach((o, i) => { [hi[i], lo[i]] = hashInts(o.dhash); });
+  const ignored = new Set(all('SELECT a, b FROM dup_ignored').map((r) => `${r.a}-${r.b}`));
+  const find = (a: number): number => { while (parent[a] !== a) a = parent[a] = parent[parent[a]]; return a; };
+  for (let i = 0; i < f.length; i++) {
+    const h = hi[i], l = lo[i];
+    for (let j = i + 1; j < f.length; j++) {
+      const d = pop32(h ^ hi[j]);
+      if (d > NEAR || d + pop32(l ^ lo[j]) > NEAR) continue;
+      const a = f[i], b = f[j];
+      if (a.parent_id === b.id || b.parent_id === a.id || (a.parent_id && a.parent_id === b.parent_id)) continue; // already linked as variants
+      if (ignored.has(`${a.id}-${b.id}`)) continue; // (stored lower id first, the order they are in here)
+      parent[find(i)] = find(j);
     }
+  }
   const groups = new Map<number, number[]>();
-  for (const o of f) { const r = find(o.id); groups.set(r, [...(groups.get(r) ?? []), o.id]); }
+  f.forEach((o, i) => { const r = find(i), g = groups.get(r); if (g) g.push(o.id); else groups.set(r, [o.id]); });
   const out = [...groups.values()].filter((g) => g.length > 1);
   dupCache.set(x.db, { sig, groups: out });
   return out;
@@ -172,7 +178,7 @@ export function registerPhotos(app: FastifyInstance, x: Ctx) {
     const limit = Math.min(20000, Math.max(1, Math.round(num(q.limit, 5000))));
     const offset = Math.min(1_000_000_000, Math.max(0, Math.round(num(q.offset, 0)))); // SQLite takes a whole number here, so a huge value must not reach it as a float
     const needsRank = !!q.similarTo || semantic;
-    let rows = all(`SELECT p.* FROM photos p ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY COALESCE(p.captured_at, p.added_at) ${order}, p.id ${order}${needsRank ? '' : ' LIMIT ? OFFSET ?'}`, ...args, ...(needsRank ? [] : [limit, offset]));
+    let rows = all(`SELECT ${listColumns(x)} FROM photos p ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY COALESCE(p.captured_at, p.added_at) ${order}, p.id ${order}${needsRank ? '' : ' LIMIT ? OFFSET ?'}`, ...args, ...(needsRank ? [] : [limit, offset]));
     if (near) rows = rows.filter((r) => r.lon !== null && haversineKm(near!.lat, near!.lon, r.lat, r.lon) <= near!.km);
 
     let semanticUsed = false;

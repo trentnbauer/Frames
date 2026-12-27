@@ -43,4 +43,12 @@ describe(`with ${N.toLocaleString()} photographs`, () => {
   it('reads one photo and its image quickly', async () => {
     expect((await time(() => A.get('/api/photos/10000'))).ms).toBeLessThan(100);
   });
+  it('answers To do quickly, though near-duplicates mean comparing every pair', async () => {
+    const { r, ms } = await time(() => A.get('/api/todo'));
+    expect(r.status).toBe(200);
+    expect(ms).toBeLessThan(5000);
+  });
+  it('suggests compositions quickly', async () => {
+    expect((await time(() => A.get('/api/collections/suggestions'))).ms).toBeLessThan(2500);
+  });
 });

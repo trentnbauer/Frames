@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { imgUrl } from '../api';
+import { LazyThumb } from './bits';
 import type { Shoot } from '../data';
 
 /**
@@ -40,7 +40,7 @@ export function MoveToShoot({ count, shoots, canOrphan, busy, error, phone, onAd
         {shown.map((s) => (
           <label key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 14, minHeight: 60, padding: '0 8px', borderRadius: 10, cursor: 'pointer', background: sel === s.id ? 'var(--hover)' : undefined }}>
             <input type="checkbox" checked={sel === s.id} onChange={() => setSel(sel === s.id ? null : s.id)} style={{ width: phone ? 22 : 18, height: phone ? 22 : 18, flexShrink: 0 }} />
-            <span style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 4, background: s.coverId ? `url(${imgUrl(s.coverId, 'thumb')}) center/cover var(--surface)` : 'var(--surface)' }} />
+            <span style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 4, position: 'relative', background: 'var(--surface)' }}>{s.coverId && <LazyThumb id={s.coverId} />}</span>
             <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: 'block', fontSize: 15, overflowWrap: 'anywhere' }}>{hit(s.name)}</span><span style={{ display: 'block', fontSize: 12.5, color: 'var(--muted)' }}>{[s.place, s.dates].filter(Boolean).join(' · ')}</span></span>
             <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>{s.count}</span>
           </label>

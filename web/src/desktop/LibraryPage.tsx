@@ -2,7 +2,8 @@ import { Kbd, useShortcuts } from '../components/shortcuts';
 import { useEffect, useState } from 'react';
 import { SegSlider } from '../components/SegSlider';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { imgUrl, useApi } from '../api';
+import { useApi } from '../api';
+import { LazyThumb } from '../components/bits';
 import { setLibraryReturn, setPhotoWalk } from '../photoWalk';
 import { AddPhotosModal } from '../components/AddPhotos';
 import { LibraryMore } from '../components/LibraryMore';
@@ -145,7 +146,8 @@ export function LibraryPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(250px,1fr))', gap: '28px 16px' }}>
             {shootCards.map((s) => (
               <button key={s.id} onClick={() => nav(`/shoots/${s.id}`)} style={{ display: 'flex', flexDirection: 'column', textAlign: 'left', minWidth: 0 }}>
-                <div style={{ position: 'relative', width: '100%', aspectRatio: '1.6', borderRadius: 8, marginBottom: 10, background: `${s.coverId ? `url(${imgUrl(s.coverId, 'thumb')}) center/cover ` : ''}var(--surface)` }}>
+                <div style={{ position: 'relative', width: '100%', aspectRatio: '1.6', borderRadius: 8, marginBottom: 10, background: 'var(--surface)' }}>
+                  {s.coverId && <LazyThumb id={s.coverId} />}
                   {s.dueCount > 0 && <span style={{ position: 'absolute', left: 8, bottom: 8, fontSize: 11.5, background: 'rgba(0,0,0,.62)', padding: '3px 8px', borderRadius: 999, color: '#efede8' }}>{s.dueCount} due</span>}
                   {s.protected && <span title="Protected from deletion" style={{ position: 'absolute', right: 8, top: 8, display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, background: 'rgba(0,0,0,.62)', padding: '3px 9px 3px 7px', borderRadius: 999, color: '#efede8' }}><Lock size={12} />Protected</span>}
                 </div>
@@ -169,7 +171,7 @@ export function LibraryPage() {
               {selecting && hits.length > 0 && <button onClick={() => setPicked((c) => { const n = new Set(c); const every = hits.every((p) => n.has(p.id)); hits.forEach((p) => (every ? n.delete(p.id) : n.add(p.id))); return n; })} style={{ fontSize: 13, color: 'var(--text2)', flexShrink: 0 }}>{hits.every((p) => picked.has(p.id)) ? 'Clear' : 'Select all'}</button>}
             </div>
             {hits.length > 0
-              ? <JustifiedGrid photos={hits} selecting={selecting} picked={picked} due={isDue} badge={(p) => (p.orphaned ? '' : all.find((x) => x.id === p.shootId)?.name.trim() ?? '')} onClick={(p) => { if (selecting) flip(p.id); else { setPhotoWalk(hits.map((x) => x.id)); nav(`/photo/${p.id}?in=list`); } }} />
+              ? <JustifiedGrid photos={hits} selecting={selecting} picked={picked} due={isDue} badge={(p) => (p.orphaned ? '' : shootName.get(p.shootId)?.name.trim() ?? '')} onClick={(p) => { if (selecting) flip(p.id); else { setPhotoWalk(hits.map((x) => x.id)); nav(`/photo/${p.id}?in=list`); } }} />
               : photos.data && <div style={{ padding: 32, borderRadius: 12, background: 'var(--surface)', color: 'var(--muted)', fontSize: 14 }}>No photographs match.</div>}
           </div>
         );

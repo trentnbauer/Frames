@@ -13,6 +13,8 @@ import { ensureDeriv } from './cache.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
@@ -64,6 +66,7 @@ export type { AppCfg } from './ctx.js';
 
 const num = (v: unknown, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const avgOf = (r: number[]) => (r.length ? r.reduce((a, b) => a + b, 0) / r.length : 0);
+const gzip = promisify(zlib.gzip);
 const digest = (s: string) => crypto.createHash('sha256').update(s).digest();
 
 // Fonts are bundled with the app. Everything must be same-origin.
@@ -236,6 +239,14 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
     if (/^\/(api\/)?s\//.test(req.url)) rep.header('X-Robots-Tag', 'noindex, nofollow'); // share pages are never for search engines
     rep.header('Content-Security-Policy', anyActive(sys) || (req as any).turnstilePage ? CSP_TS(CSP) : CSP).header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'no-referrer').header('X-Frame-Options', 'DENY').header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
   });
+  // Answers are sent compressed: the list of photographs is megabytes of text that shrinks to a tenth. Level 1 is nearly as small as the usual 6 and much quicker.
+  app.addHook('onSend', async (req, rep, payload) => {
+    if (typeof payload !== 'string' || payload.length < 1024 || rep.hasHeader('Content-Encoding') || !String(rep.getHeader('content-type') ?? '').startsWith('application/json')) return payload;
+    rep.header('Vary', 'Accept-Encoding');
+    if (!/\bgzip\b(?!\s*;\s*q=0(?:\.0*)?\s*(?:,|$))/.test(String(req.headers['accept-encoding'] ?? ''))) return payload;
+    rep.header('Content-Encoding', 'gzip').removeHeader('Content-Length');
+    return gzip(payload, { level: 1 });
+  });
   // Never echo internal errors (SQL, file paths) to the client.
   app.setErrorHandler((e, _req, rep) => {
     const err = e as { statusCode?: number; message?: string };
@@ -250,12 +261,16 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
     (db.prepare('SELECT name, kind, source, accepted, ai_source_id FROM tags WHERE photo_id = ? AND accepted >= 0 ORDER BY kind DESC, name').all(id) as Row[]).map((t) => ({ name: t.name, kind: t.kind, source: t.source, accepted: t.accepted === 1, aiSourceId: t.accepted === 0 && t.source === 'ai' ? t.ai_source_id : '' }));
   const reviewsOf = (id: number) =>
     (db.prepare('SELECT session, date, rating, note FROM reviews WHERE photo_id = ? ORDER BY session, id').all(id) as Row[]).map((r) => ({ session: r.session, date: r.date, rating: r.rating, note: r.note ?? undefined }));
+  // The hidden shoot of photographs in no photoshoot. A list (one that brings its ratings along) looks it up once, not once for each photograph.
+  const unsortedId = () => (one('SELECT id FROM shoots WHERE unsorted = 1')?.id as number | undefined) ?? 0;
+  const unsortedForList = new WeakMap<object, number>();
+  const unsortedIn = (agg?: object) => { if (!agg) return unsortedId(); let id = unsortedForList.get(agg); if (id === undefined) unsortedForList.set(agg, id = unsortedId()); return id; };
   // The server path of an original is never sent to the browser.
   const photoDto = (p: Row, full = false, agg?: Map<number, { n: number; a: number; d?: string }>) => {
     const ratings = agg ? [] : (db.prepare('SELECT rating FROM reviews WHERE photo_id = ?').all(p.id) as Row[]).map((r) => r.rating);
     const g = agg?.get(p.id);
     return {
-      id: p.id, title: p.title, file: p.file, shootId: p.shoot_id, orphaned: p.shoot_id === (one('SELECT id FROM shoots WHERE unsorted = 1')?.id ?? 0), w: p.w, h: p.h,
+      id: p.id, title: p.title, file: p.file, shootId: p.shoot_id, orphaned: p.shoot_id === unsortedIn(agg), w: p.w, h: p.h,
       ar: p.w && p.h ? p.w / p.h : 1.5, hasImage: !!p.has_derivs,
       capturedAt: p.captured_at, addedAt: p.added_at, dateEdit: p.date_edit ?? null, camera: p.camera, lens: p.lens, exposure: p.exposure,
       iso: p.iso ?? null, aperture: p.aperture ?? null, shutter: p.shutter ?? '', focalMm: p.focal_mm ?? null, medium: p.medium ?? '', film: p.film ?? '',
@@ -285,14 +300,14 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
   const sharedOf = (s: Row): { tags: string[] } => {
     try { const j = JSON.parse(s.shared || '{}'); return { tags: Array.isArray(j.tags) ? j.tags : [] }; } catch { return { tags: [] }; }
   };
-  const shootDto = (s: Row) => {
+  const shootDate = new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }); // made once: making one is slow
+  const shootDto = (s: Row, sessions = loadSettings(db).sessions) => {
     const st = db.prepare('SELECT COUNT(*) n, MIN(captured_at) a, MAX(captured_at) b, MIN(id) first FROM photos WHERE shoot_id = ?').get(s.id) as Row;
     const reviewNow = new Date().toISOString();
     const waitingCount = (db.prepare('SELECT COUNT(*) n FROM photos p WHERE p.shoot_id = ? AND p.archived = 0 AND p.missing = 0 AND p.next_review_at > ?').get(s.id, reviewNow) as { n: number }).n;
     const duePhotoIds = (db.prepare(`SELECT p.id FROM photos p WHERE p.shoot_id = ? AND ${DUE_REVIEW_SQL} ORDER BY p.id`).all(s.id, reviewNow) as { id: number }[]).map((photo) => photo.id);
-    const sessions = loadSettings(db).sessions;
     const done = (db.prepare(`SELECT COUNT(*) n FROM (SELECT photo_id, COUNT(*) c FROM reviews WHERE photo_id IN (SELECT id FROM photos WHERE shoot_id = ?) GROUP BY photo_id HAVING c >= ?)`).get(s.id, sessions) as Row).n;
-    const fmt = (iso: string) => new Date(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
+    const fmt = (iso: string) => { const d = new Date(iso); return Number.isNaN(+d) ? 'Invalid Date' : shootDate.format(d); };
     // Dates the user typed win; otherwise they come from the photographs' capture times, then the import date.
     const from = s.date_from ?? st.a, to = s.date_to ?? st.b;
     const dates = from ? (!to || from.slice(0, 10) === to.slice(0, 10) ? fmt(from) : `${fmt(from)} – ${fmt(to)}`) : fmt(s.imported_at);
@@ -378,7 +393,11 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
       setSetting(t.db, 'lastScan', stamp);
       for (const l of t.cfg.libraries) setSetting(t.db, `lastScan:${l}`, stamp);
       // Flag files that disappeared from disk. Never delete anything.
-      for (const p of t.db.prepare('SELECT id, path FROM photos').all() as Row[]) t.db.prepare('UPDATE photos SET missing = ? WHERE id = ?').run(fs.existsSync(p.path) ? 0 : 1, p.id);
+      const flag = t.db.prepare('UPDATE photos SET missing = ? WHERE id = ?');
+      for (const p of t.db.prepare('SELECT id, path, missing FROM photos').all() as Row[]) {
+        const missing = await fs.promises.access(p.path).then(() => 0, () => 1); // waits between files, so that others are answered meanwhile
+        if (missing !== p.missing) flag.run(missing, p.id);
+      }
       scanState.result = { ...r, errors: r.errors.slice(0, 20).map((e) => ({ file: path.basename(e.file), error: 'unreadable' })) };
     } catch (e) {
       console.error(e);
@@ -413,7 +432,7 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
   app.get('/api/photos/:id/preview', sendImage('preview'));
 
   // ---------- shoots ----------
-  app.get('/api/shoots', async () => (db.prepare('SELECT * FROM shoots WHERE unsorted = 0 ORDER BY imported_at DESC, id DESC').all() as Row[]).map(shootDto));
+  app.get('/api/shoots', async () => { const { sessions } = loadSettings(db); return (db.prepare('SELECT * FROM shoots WHERE unsorted = 0 ORDER BY imported_at DESC, id DESC').all() as Row[]).map((s) => shootDto(s, sessions)); });
 
   // ---------- reviews ----------
   type Session = { runId: string; queue: { id: number; ar: number }[]; index: number; ratings: Record<number, number>; notes: Record<number, string> };
@@ -732,7 +751,9 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
 
   // ---------- web UI ----------
   if (baseCfg.webDir && fs.existsSync(baseCfg.webDir)) {
-    void app.register(fastifyStatic, { root: path.resolve(baseCfg.webDir) });
+    // The build leaves a compressed copy beside each text file. Everything in assets/ has its contents' hash in its name, so a browser never needs to ask for it again.
+    const assets = path.join(path.resolve(baseCfg.webDir), 'assets') + path.sep;
+    void app.register(fastifyStatic, { root: path.resolve(baseCfg.webDir), preCompressed: true, setHeaders: (res, file) => { if (path.resolve(file).startsWith(assets)) res.header('Cache-Control', 'public, max-age=31536000, immutable'); } });
     app.setNotFoundHandler((req, rep) => (req.url.startsWith('/api/') ? rep.code(404).send({ error: 'Not found' }) : rep.sendFile('index.html')));
   }
   return app;

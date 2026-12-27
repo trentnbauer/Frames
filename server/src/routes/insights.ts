@@ -5,7 +5,7 @@ import { getSetting, setSetting } from '../db.js';
 import { loadSettings } from '../settings.js';
 import { checkTarget, type Target } from '../target.js';
 import type { Ctx, Row } from '../ctx.js';
-import { loadFeatures } from './photos.js';
+import { listColumns, loadFeatures } from './photos.js';
 
 const avgOf = (r: number[]) => (r.length ? r.reduce((a, b) => a + b, 0) / r.length : 0);
 const DAY = 86_400_000;
@@ -43,18 +43,23 @@ export function registerInsights(app: FastifyInstance, x: Ctx) {
   }
   const scoreOf = (w: Map<string, number>, fs: string[] | undefined) => (fs?.length ? fs.reduce((s, f) => s + (w.get(f) ?? 0), 0) / fs.length : 0);
 
-  const recommendations = () => {
-    const settings = loadSettings(db);
+  /** What every kind of recommendation starts from. */
+  const basis = (columns = listColumns(x)) => {
     const rv = reviewsByPhoto();
     const feats = featuresOf();
     const prof = preferenceProfile(rv, feats);
+    const photos = all(`SELECT ${columns} FROM photos p WHERE parent_id IS NULL AND missing = 0`);
+    const agg = x.ratingAgg();
+    const dto = (p: Row, extra: Record<string, unknown> = {}) => ({ ...x.photoDto(p, false, agg), ...extra });
+    return { rv, feats, prof, photos, dto };
+  };
+
+  const recommendations = () => {
+    const settings = loadSettings(db);
+    const { rv, feats, prof, photos, dto } = basis();
     const rejected = new Set(all("SELECT kind || ':' || photo_id k FROM feedback WHERE verdict = 'reject'").map((r) => r.k as string));
     const ok = (kind: string, id: number) => !rejected.has(`${kind}:${id}`);
     const inColl = new Set(all('SELECT DISTINCT photo_id FROM collection_photos').map((r) => r.photo_id as number));
-    const photos = all('SELECT * FROM photos WHERE parent_id IS NULL AND missing = 0');
-    const byId = new Map(photos.map((p) => [p.id as number, p]));
-    const agg = x.ratingAgg();
-    const dto = (p: Row, extra: Record<string, unknown> = {}) => ({ ...x.photoDto(p, false, agg), ...extra });
     const rank = (a: Row, b: Row) => scoreOf(prof, feats.get(b.id)) - scoreOf(prof, feats.get(a.id));
     const rated = photos.map((p) => ({ p, rs: rv.get(p.id) ?? [] }));
     const now = Date.now();
@@ -94,15 +99,16 @@ export function registerInsights(app: FastifyInstance, x: Ctx) {
       return found.length ? { seed: dto(seed), reason: found[0].kind, photos: found.map((r) => dto(r.p)) } : null;
     }).filter(Boolean);
 
-    return { growing, quiet, forgotten, archive, similar, complementary, together: togetherSets(photos, f, feats, prof, rv, dto), aiAssisted: [...f.values()].some((v) => v.embedding) };
+    return { growing, quiet, forgotten, archive, similar, complementary, together: togetherSets(photos, feats, prof, rv, dto), aiAssisted: [...f.values()].some((v) => v.embedding) };
   };
   app.get('/api/recommendations', async () => recommendations());
 
   /** Ideas use explicit tag, colour and location groups as well as visual similarity. */
-  function togetherSets(photos: Row[], f: ReturnType<typeof loadFeatures>, feats: Map<number, string[]>, prof: Map<string, number>, rv: Map<number, Rv[]>, dto: (p: Row) => Record<string, any>) {
+  function togetherSets(photos: Row[], feats: Map<number, string[]>, prof: Map<string, number>, rv: Map<number, Rv[]>, dto: (p: Row) => Record<string, any>) {
     const rejected = new Set(all("SELECT photo_id FROM feedback WHERE kind = 'together' AND verdict = 'reject'").map((r) => r.photo_id as number));
-    const pool = photos.filter((p) => f.has(p.id) && !rejected.has(p.id) && (!rv.get(p.id) || avgOf(rv.get(p.id)!.map((r) => r.rating)) >= 3.5))
-      .sort((a, b) => scoreOf(prof, feats.get(b.id)) - scoreOf(prof, feats.get(a.id)) || a.id - b.id).slice(0, 400);
+    const pool = photos.filter((p) => !rejected.has(p.id) && (!rv.get(p.id) || avgOf(rv.get(p.id)!.map((r) => r.rating)) >= 3.5))
+      .map((p) => ({ p, s: scoreOf(prof, feats.get(p.id)) })).sort((a, b) => b.s - a.s || a.p.id - b.p.id).slice(0, 400).map((r) => r.p);
+    const f = loadFeatures(x, pool.map((p) => p.id));
     type Idea = { kind: string; label: string; reason: string; members: Row[] };
     const grouped = new Map<string, Idea>();
     const add = (kind: string, label: string, reason: string, photo: Row) => {
@@ -155,7 +161,11 @@ export function registerInsights(app: FastifyInstance, x: Ctx) {
     });
   }
   // Collection suggestions share the engine: sets of photographs that belong together.
-  app.get('/api/collections/suggestions', async () => recommendations().together);
+  app.get('/api/collections/suggestions', async () => {
+    // Every photograph is weighed, but only the few shown are read in full.
+    const { rv, feats, prof, photos, dto } = basis('id, shoot_id, place, lat, lon');
+    return togetherSets(photos, feats, prof, rv, (p) => dto(one('SELECT * FROM photos WHERE id = ?', p.id)!));
+  });
 
   /** Accepting ("more like this", "start a collection") and rejecting ("not for me") both teach the profile above. */
   app.post('/api/recommendations/feedback', async (req, rep) => {
