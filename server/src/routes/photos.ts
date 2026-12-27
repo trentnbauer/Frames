@@ -360,7 +360,7 @@ export function registerPhotos(app: FastifyInstance, x: Ctx) {
     // The date shown for the photograph: edited by hand, or null to go back to the camera date (else the upload date).
     if (b.dateEdit !== undefined) {
       if (b.dateEdit === null || b.dateEdit === '') set('UPDATE photos SET date_edit = NULL WHERE id = ?', id);
-      else if (typeof b.dateEdit === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.dateEdit) && !Number.isNaN(Date.parse(b.dateEdit))) set('UPDATE photos SET date_edit = ? WHERE id = ?', b.dateEdit, id);
+      else if (typeof b.dateEdit === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.dateEdit) && !Number.isNaN(Date.parse(b.dateEdit)) && new Date(b.dateEdit).toISOString().slice(0, 10) === b.dateEdit) set('UPDATE photos SET date_edit = ? WHERE id = ?', b.dateEdit, id);
       else return rep.code(400).send({ error: 'Use a date like 2026-03-14.' });
     }
     // A pin on the map: both numbers, or null for both to clear it.

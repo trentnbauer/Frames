@@ -162,6 +162,9 @@ describe('the log and the templates', () => {
     expect(rows[0]).toMatchObject({ status: 'failed', type: 'invite' });
     expect(JSON.stringify(rows)).not.toContain('Hello'); // no body stored
     expect(logCsv(rows)).toContain("\"'=cmd@x.test\""); // a spreadsheet cannot run it as a formula
+    failNext = true;
+    expect(await retryFailed(sys)).toBe(0);
+    expect(logRows(sys, 'failed')).toHaveLength(1); // failing again does not queue the same email twice
     expect(await retryFailed(sys)).toBe(1);
     expect(logRows(sys, 'failed')).toHaveLength(0);
     // A code is never kept for retry.

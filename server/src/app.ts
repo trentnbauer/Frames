@@ -185,16 +185,8 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
       // Share links can ask for the Turnstile check: the data, pictures and actions behind a link need the check passed (or a signed-in account).
       const ts = m && req.url.startsWith('/api/s/') && !/^\/api\/s\/[^/?]+\/human(\?|$)/.test(req.url) ? turnstileOn(sys, 'shares') : null;
       if (ts && !isHuman(sys, req) && !sessionUser(sys, req)) return rep.code(403).send({ error: 'Please confirm you are a person to open this link.', challenge: { siteKey: ts.siteKey } });
-      // A guest who opens a link while signed in finds it again in their "Shared with you" list.
-      if (m && req.method === 'GET' && !req.url.includes('/', req.url.indexOf(m[1]) + m[1].length) && auth.oauthOn()) {
-        const g = sessionUser(sys, req), t = shareTenant(m[1]);
-        r.shareViewer = g; // the share page greets an account by name and skips asking it for one
-        const s = g?.role === 'guest' && t ? t.db.prepare('SELECT kind, target_id, label FROM shares WHERE token = ?').get(m[1]) as { kind: string; target_id: number; label: string } | undefined : undefined;
-        if (g && s) {
-          const name = (t!.db.prepare(s.kind === 'photo' ? 'SELECT title name FROM photos WHERE id = ?' : `SELECT name FROM ${s.kind === 'shoot' ? 'shoots' : 'collections'} WHERE id = ?`).get(s.target_id) as { name: string } | undefined)?.name ?? '';
-          sys.prepare('INSERT INTO guest_links(user_id, token, label, kind, seen) VALUES(?, ?, ?, ?, ?) ON CONFLICT(user_id, token) DO UPDATE SET label = excluded.label, seen = excluded.seen').run(g.id, m[1], s.label || name, s.kind, new Date().toISOString());
-        }
-      }
+      // The share page greets an account by name and skips asking it for one.
+      if (m && req.method === 'GET' && !req.url.includes('/', req.url.indexOf(m[1]) + m[1].length) && auth.oauthOn()) r.shareViewer = sessionUser(sys, req);
     }
     // Block cross-site writes (CSRF). Browsers always send Origin or Sec-Fetch-Site on these; plain API clients send neither.
     if (req.method !== 'GET' && req.method !== 'HEAD') {

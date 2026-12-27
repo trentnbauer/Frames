@@ -75,9 +75,18 @@ export function whyNotReady(s: AiSource): string {
   return '';
 }
 
+/** The IPv4 address inside an IPv6 one (::ffff:127.0.0.1, ::127.0.0.1, or NAT64's 64:ff9b::), which URL writes in hex (::ffff:7f00:1). */
+function embeddedIpv4(ip: string): string | null {
+  if (!net.isIPv6(ip) || ip.includes('%')) return null;
+  const m = /^\[(?:::ffff:|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(new URL(`http://[${ip}]`).hostname);
+  if (!m) return null;
+  const [a, b] = [parseInt(m[1], 16), parseInt(m[2], 16)];
+  return [a >> 8, a & 255, b >> 8, b & 255].join('.');
+}
+
 /** An address that only this server or its own network can reach: loopback, private, link-local (cloud metadata), carrier-grade NAT, unspecified. */
 export function isInternalIp(ip: string): boolean {
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)?.[1];
+  const mapped = embeddedIpv4(ip);
   if (mapped) return isInternalIp(mapped);
   if (net.isIPv4(ip)) {
     const [a, b] = ip.split('.').map(Number);

@@ -14,7 +14,7 @@ import { scrubCopy } from '../backup.js';
 import { cloudOnlyOriginals, shrinkUpload } from '../cloud.js';
 import { removeShoot } from '../remove.js';
 import { tenantProxy } from '../tenants.js';
-import { IMAGE_EXT, convertPreviews, internalDir, outdatedPreviews, rebuild, reindex } from '../ingest.js';
+import { IMAGE_EXT, convertPreviews, internalDir, outdatedPreviews, pending, rebuild, reindex } from '../ingest.js';
 import { loadSettings, saveSettings } from '../settings.js';
 import type { Ctx, Row } from '../ctx.js';
 import { getSetting, setSetting, unsortedShootId } from '../db.js';
@@ -332,6 +332,8 @@ export function registerLibrary(app: FastifyInstance, x: Ctx) {
       const quota = limitGb && ((req as any).authUser?.role ?? 'admin') !== 'admin' ? limitGb * 1073741824 : 0; // 0: no limit
       let used = quota ? (db.prepare('SELECT COALESCE(SUM(size_bytes), 0) n FROM photos WHERE missing = 0').get() as { n: number }).n : 0;
       if (quota) {
+        // Files that are here but not imported yet count too, or a person who never scans has no limit.
+        for (const f of pending(db, cfg).files) if (f.startsWith(cfg.dataDir + path.sep)) used += fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0;
         if (used >= quota) return rep.code(413).send({ error: `You have used the ${limitGb >= 1 ? `${limitGb} GB` : `${Math.round(limitGb * 1024)} MB`} of storage the administrator allows each person. Remove some photos, or ask the administrator for more room.` });
       }
       const dir = internalDir(cfg);

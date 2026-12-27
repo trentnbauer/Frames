@@ -22,6 +22,12 @@ describe('stats by year', () => {
     expect(y26).toMatchObject({ photos: 1, year: '2026', avgRating: 5 });
     expect(y26.dist.find((d: any) => d.value === 5).n).toBe(1);
     expect(y26.trend).toEqual([{ month: '2026-04', avg: 5, n: 1 }]);
+    // Finished photographs are counted among the year's own, however many older ones were reviewed in it.
+    const rv = env.db.prepare('INSERT INTO reviews(photo_id, session, date, rating) VALUES(?, ?, ?, 4)');
+    for (let s = 2; s <= 10; s++) rv.run(1, s, `2026-05-${String(s).padStart(2, '0')}`);
+    expect((await A.get('/api/stats?year=2026')).body.completePct).toBe(0);
+    expect((await A.get('/api/stats?year=2025')).body.completePct).toBe(100);
+    expect((await A.get('/api/stats')).body.completePct).toBe(50);
     expect((await A.get('/api/stats?year=1999')).body).toMatchObject({ photos: 0, avgRating: 0 });
     expect((await A.get('/api/stats?year=abc')).body.photos).toBe(2); // not a year: ignored
   });
