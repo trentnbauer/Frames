@@ -136,7 +136,8 @@ export function pullDecisions(sys: DB): Promise<void> {
   s.lastTry = Date.now();
   s.pulling = (async () => {
     try {
-      const d = (await lapi(c, `/v1/decisions/stream?startup=${startup}&scopes=ip,range`, { headers: bouncer(sys), timeout: 10_000 })) as { new?: unknown; deleted?: unknown } | null;
+      // dedup=false: otherwise removing two bans on one address reports only one, and the other is enforced until a restart.
+      const d = (await lapi(c, `/v1/decisions/stream?startup=${startup}&scopes=ip,range&dedup=false`, { headers: bouncer(sys), timeout: 10_000 })) as { new?: unknown; deleted?: unknown } | null;
       if (gen !== s.gen) return;
       if (startup) s.decisions.clear();
       const key = (x: any) => (x.id != null ? `#${x.id}` : `${String(x.scope).toLowerCase()}|${x.value}|${x.type}|${x.origin}`);

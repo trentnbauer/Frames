@@ -53,7 +53,9 @@ beforeAll(async () => {
         const startup = u.searchParams.get('startup') === 'true';
         const fresh = decisions.filter((d) => startup || !streamed.has(d.id)), gone = startup ? [] : [...streamed.values()].filter((d) => !decisions.some((x) => x.id === d.id));
         streamed = new Map(decisions.map((d) => [d.id, d]));
-        return send(200, { new: fresh.length ? fresh : null, deleted: gone.length ? gone : null }); // the real Local API answers null for an empty list
+        // Unless told dedup=false, the real one names only one of the removed decisions for an address.
+        const told = u.searchParams.get('dedup') === 'false' ? gone : [...new Map([...gone].reverse().map((d) => [d.value, d])).values()];
+        return send(200, { new: fresh.length ? fresh : null, deleted: told.length ? told : null }); // the real Local API answers null for an empty list
       }
       if (req.method === 'GET' && u.pathname === '/v1/decisions') {
         if (!bouncer) return send(403, { message: 'access forbidden' });
@@ -128,6 +130,14 @@ describe('blocking', () => {
     expect(d).toMatchObject({ type: 'ban', origin: 'cscli' });
     expect((await call('DELETE', `/api/admin/crowdsec/decisions/${d.id}`)).body).toEqual({ ok: true });
     expect((await call('GET', '/api/me', undefined, '198.51.100.4')).status).toBe(200);
+  });
+  it('lets an address back in when both of its bans are removed somewhere else', async () => {
+    const ip = '198.51.100.77';
+    for (const reason of ['first', 'second']) await call('POST', '/api/admin/crowdsec/decisions', { value: ip, duration: '4h', reason });
+    expect((await call('GET', '/api/me', undefined, ip)).status).toBe(403);
+    decisions = decisions.filter((d) => d.value !== ip); // as cscli or another web page would
+    await refresh(sys());
+    expect((await call('GET', '/api/me', undefined, ip)).status).toBe(200);
   });
   it('does not let an administrator block their own address', async () => {
     const r = await call('POST', '/api/admin/crowdsec/decisions', { value: '127.0.0.0/8', duration: '1h' });
