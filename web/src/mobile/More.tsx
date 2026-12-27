@@ -3,7 +3,7 @@ import { api, useApi } from '../api';
 import { useStore } from '../store';
 import { BackPill } from './ui';
 
-type Recovery = { id: number; title: string; file: string; removedAt: string; expiresAt: string; originalAvailable: boolean; reviews: number };
+type Recovery = { id: number; title: string; file: string; removedAt: string; expiresAt: string; originalAvailable: boolean; deletesFile?: boolean; reviews: number };
 const ago = (iso: string) => { const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`; };
 
 /** Recently removed on a phone: what was taken out of Frames, with Restore. */
@@ -23,7 +23,7 @@ export function MobileRemoved() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ paddingTop: 4 }}><BackPill /></div>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}><h1 style={{ font: '400 44px/1 var(--serif)', margin: 0 }}>Recently removed</h1><span style={{ font: '400 12px var(--mono)', color: 'var(--faint)' }}>{list.length}</span></div>
-        <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5, color: 'var(--text2)' }}>Removed photographs stay here for {days.data?.days ?? 30} days. Restoring brings back their ratings, tags and compositions.</p>
+        <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5, color: 'var(--text2)' }}>Removed photographs stay here for {days.data?.days ?? 30} days. Restoring brings back their ratings and tags. After that, Frames deletes its own copy of the file (an upload or a cloud copy).</p>
         {err && <div role="alert" className="reason">{err}</div>}
         <div style={{ display: 'flex', flexDirection: 'column', borderTop: '1px solid var(--hair)' }}>
           {list.map((p) => (

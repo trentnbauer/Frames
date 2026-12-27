@@ -307,6 +307,13 @@ describe('storage limit on uploads', () => {
       expect(r.body.rejected).toEqual([{ file: 'three.jpg', reason: 'Over your storage limit' }]);
       // Not imported yet, but on the disk: the next upload is refused too.
       expect((await call('POST', '/api/upload', { ...cookie(carol), 'content-type': `multipart/form-data; boundary=${bd}` }, payload)).status).toBe(413);
+      // A removed photograph's file is still there until its recovery period ends, so it still counts.
+      const t = (env.app as any).frames.tenants.get(carol.id);
+      fs.rmSync(path.join(t.cfg.dataDir, 'originals'), { recursive: true });
+      t.db.prepare('INSERT INTO photo_recovery(title, file, removed_at, snapshot) VALUES(?, ?, ?, ?)').run('', 'one.jpg', new Date().toISOString(), JSON.stringify({ photo: { size_bytes: 2_000_000 }, deleteFile: true }));
+      expect((await call('POST', '/api/upload', { ...cookie(carol), 'content-type': `multipart/form-data; boundary=${bd}` }, payload)).status).toBe(413);
+      t.db.prepare('DELETE FROM photo_recovery').run();
+      expect((await call('POST', '/api/upload', { ...cookie(carol), 'content-type': `multipart/form-data; boundary=${bd}` }, payload)).status).toBe(200);
     } finally { await call('PUT', '/api/admin/instance', me, { userQuotaGb: 0, localOrig: false }); }
   });
 });

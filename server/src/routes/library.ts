@@ -13,6 +13,7 @@ import { AI_TYPES, aiType, applySource, assertPublicEndpoint, BadSetting, getSou
 import { scrubCopy } from '../backup.js';
 import { cloudOnlyOriginals, shrinkUpload } from '../cloud.js';
 import { removeShoot } from '../remove.js';
+import { awaitingDeletion } from '../workflowCore.js';
 import { tenantProxy } from '../tenants.js';
 import { IMAGE_EXT, convertPreviews, internalDir, outdatedPreviews, pending, rebuild, reindex } from '../ingest.js';
 import { loadSettings, saveSettings } from '../settings.js';
@@ -334,7 +335,8 @@ export function registerLibrary(app: FastifyInstance, x: Ctx) {
       if (quota) {
         // Files that are here but not imported yet count too, or a person who never scans has no limit.
         for (const f of pending(db, cfg).files) if (f.startsWith(cfg.dataDir + path.sep)) used += fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0;
-        if (used >= quota) return rep.code(413).send({ error: `You have used the ${limitGb >= 1 ? `${limitGb} GB` : `${Math.round(limitGb * 1024)} MB`} of storage the administrator allows each person. Remove some photos, or ask the administrator for more room.` });
+        used += awaitingDeletion(db); // removed photographs whose files are still here
+        if (used >= quota) return rep.code(413).send({ error: `You have used the ${limitGb >= 1 ? `${limitGb} GB` : `${Math.round(limitGb * 1024)} MB`} of storage the administrator allows each person. Remove some photos (their files are deleted when their time in Recently removed ends), or ask the administrator for more room.` });
       }
       const dir = internalDir(cfg);
       fs.mkdirSync(dir, { recursive: true });

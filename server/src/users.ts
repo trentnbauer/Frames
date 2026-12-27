@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, sub TEXT NOT NULL, email TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'member', folder TEXT NOT NULL DEFAULT '', disabled INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, last_seen TEXT,
+  added INTEGER NOT NULL DEFAULT 0, -- an administrator put them here (a guest who made their own account from a share link is not on the allowed list)
   UNIQUE (provider, sub)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS users_folder ON users(folder) WHERE folder != '';
@@ -76,6 +77,7 @@ export function openSystemDb(dataDir: string): DB {
   db.exec(SYSTEM_SCHEMA);
   db.exec(PASSKEY_SCHEMA);
   db.exec(MFA_SCHEMA);
+  if (!(db.prepare('PRAGMA table_info(users)').all() as Row[]).some((c) => c.name === 'added')) db.exec('ALTER TABLE users ADD COLUMN added INTEGER NOT NULL DEFAULT 0');
   // Preserve pre-upgrade active sessions; historical client details were never recorded.
   db.exec(`INSERT OR IGNORE INTO sign_in_events(id, session_id, user_id, created)
     SELECT lower(hex(randomblob(18))), id, user_id, created FROM sessions`);
@@ -129,6 +131,13 @@ export function findByEmail(sys: DB, email: string): User | null {
   return r ? toUser(r) : null;
 }
 
+/** The email addresses on the allowed list: those of the accounts, except switched-off ones and guests who made their own account from a share link. */
+export const accountEmails = (sys: DB): string[] =>
+  (sys.prepare("SELECT DISTINCT lower(email) e FROM users WHERE email != '' AND disabled = 0 AND provider != 'emergency' AND (role != 'guest' OR added = 1) ORDER BY id").all() as { e: string }[]).map((r) => r.e);
+/** The addresses of the ways to sign in that those same people linked later. */
+export const linkedEmails = (sys: DB): string[] =>
+  (sys.prepare("SELECT DISTINCT lower(i.email) e FROM identities i JOIN users u ON u.id = i.user_id WHERE i.email != '' AND u.disabled = 0 AND (u.role != 'guest' OR u.added = 1) ORDER BY i.id").all() as { e: string }[]).map((r) => r.e);
+
 export type Linked = { id: number; provider: string; email: string; primary: boolean };
 /** Every way this person can sign in: the one they started with, then any linked since. */
 export function identitiesOf(sys: DB, userId: number): Linked[] {
@@ -145,7 +154,7 @@ export function identitiesOf(sys: DB, userId: number): Linked[] {
 export function linkIdentity(sys: DB, userId: number, who: Who): 'ok' | 'same' | 'taken' {
   const owner = findByIdentity(sys, who.provider, who.sub);
   if (owner) return owner.id === userId ? 'same' : 'taken';
-  sys.prepare('INSERT INTO identities(user_id, provider, sub, email, created) VALUES(?, ?, ?, ?, ?)').run(userId, who.provider, who.sub, who.email, new Date().toISOString());
+  sys.prepare('INSERT INTO identities(user_id, provider, sub, email, created) VALUES(?, ?, ?, ?, ?)').run(userId, who.provider, who.sub, who.emailVerified ? who.email : '', new Date().toISOString());
   return 'ok';
 }
 /** Removes a linked way to sign in (never the one the person started with, so they cannot be locked out of their own library). */
@@ -156,7 +165,7 @@ export function unlinkIdentity(sys: DB, userId: number, identityId: number): boo
 /** An administrator can add someone by email before they ever sign in. Their first verified sign-in with that address claims it. */
 export function invite(sys: DB, email: string, role: Role = 'member'): User {
   const e = email.trim().toLowerCase();
-  const id = Number(sys.prepare("INSERT INTO users(provider, sub, email, name, role, folder, created) VALUES('invite', ?, ?, ?, ?, ?, ?)").run(e, e, e, role, uniqueFolder(sys, e, ''), new Date().toISOString()).lastInsertRowid);
+  const id = Number(sys.prepare("INSERT INTO users(provider, sub, email, name, role, folder, created, added) VALUES('invite', ?, ?, ?, ?, ?, ?, 1)").run(e, e, e, role, uniqueFolder(sys, e, ''), new Date().toISOString()).lastInsertRowid);
   return getUser(sys, id)!;
 }
 
@@ -184,11 +193,14 @@ export function resolveUser(sys: DB, who: Who, allowSignups: boolean, guestOnly 
   if (!u) {
     // Switching off new accounts is about accounts with a library. A guest account (made from a share link, with no library) is still allowed, so guests can always sign in.
     if (!allowSignups && !guestOnly) return null;
-    const id = Number(sys.prepare("INSERT INTO users(provider, sub, email, name, role, folder, created) VALUES(?, ?, ?, ?, ?, ?, ?)").run(who.provider, who.sub, who.email, who.name, guestOnly || getSetting<{ defaultRole?: string }>(sys, 'instance', {}).defaultRole === 'guest' ? 'guest' : 'member', uniqueFolder(sys, who.email, who.name), now).lastInsertRowid);
+    // Everyone has an email address, and only one the provider vouches for: an unproven one would let a stranger take someone else's place.
+    if (!who.emailVerified || !who.email) return null;
+    const guest = guestOnly || findByEmail(sys, who.email)?.role === 'guest' || getSetting<{ defaultRole?: string }>(sys, 'instance', {}).defaultRole === 'guest';
+    const id = Number(sys.prepare("INSERT INTO users(provider, sub, email, name, role, folder, created) VALUES(?, ?, ?, ?, ?, ?, ?)").run(who.provider, who.sub, who.email, who.name, guest ? 'guest' : 'member', uniqueFolder(sys, who.email, who.name), now).lastInsertRowid);
     u = getUser(sys, id);
   }
   if (!u || u.disabled) return null;
-  sys.prepare('UPDATE users SET email = ?, name = ?, last_seen = ? WHERE id = ?').run(who.email || u.email, who.name || u.name, now, u.id);
+  sys.prepare('UPDATE users SET email = ?, name = ?, last_seen = ? WHERE id = ?').run((who.emailVerified && who.email) || u.email, who.name || u.name, now, u.id);
   return getUser(sys, u.id);
 }
 
@@ -197,12 +209,14 @@ export function bindOwner(sys: DB, who: Who): boolean {
   const o = getUser(sys, OWNER_ID);
   if (!o || o.provider !== 'local') return false;
   if (findByIdentity(sys, who.provider, who.sub)) return false; // that account already exists as someone else
+  sys.prepare("DELETE FROM users WHERE provider = 'invite' AND sub = ?").run(who.email.toLowerCase()); // their own address, invited before they signed in
   sys.prepare('UPDATE users SET provider = ?, sub = ?, email = ?, name = ? WHERE id = ?').run(who.provider, who.sub, who.email, who.name || o.name, OWNER_ID);
   return true;
 }
 
-export function updateUser(sys: DB, id: number, patch: Partial<Pick<User, 'role' | 'folder' | 'disabled' | 'name'>>) {
-  if (patch.role) sys.prepare('UPDATE users SET role = ? WHERE id = ?').run(patch.role, id);
+export function updateUser(sys: DB, id: number, patch: Partial<Pick<User, 'role' | 'folder' | 'disabled' | 'name' | 'email'>>) {
+  if (patch.email) sys.prepare("UPDATE users SET email = ?, sub = CASE provider WHEN 'invite' THEN ? ELSE sub END WHERE id = ?").run(patch.email, patch.email, id);
+  if (patch.role) sys.prepare('UPDATE users SET role = ?, added = 1 WHERE id = ?').run(patch.role, id);
   if (patch.folder !== undefined) sys.prepare('UPDATE users SET folder = ? WHERE id = ?').run(patch.folder, id);
   if (patch.disabled !== undefined) { sys.prepare('UPDATE users SET disabled = ? WHERE id = ?').run(patch.disabled ? 1 : 0, id); if (patch.disabled) sys.prepare('DELETE FROM sessions WHERE user_id = ?').run(id); }
   if (patch.name !== undefined) sys.prepare('UPDATE users SET name = ? WHERE id = ?').run(patch.name, id);

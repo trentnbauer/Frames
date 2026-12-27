@@ -41,7 +41,7 @@ export function Review() {
   const move = async (index: number) => { if (s) setS(await api<Session>('/review/session', { method: 'PUT', body: { index } })); };
   const bestFit = (photoId: number) => [...(colls.data ?? [])].filter((c) => !c.printedAt && !c.photoIds.includes(photoId)).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '') || b.id - a.id)[0] ?? null;
   // Moves on at once and saves in the background, so quick key presses never land on the same photo. If a rating can't be saved, you are put back on it.
-  // A vote to delete: the lowest rating. After enough of them (Settings, Reviews, Clean-up) the photograph leaves Frames; its original stays.
+  // A vote to delete: the lowest rating. After enough of them (Settings, Reviews, Clean-up) the photograph goes to Recently removed.
   const bin = () => {
     if (!s || !cur) return;
     const before = s;
@@ -115,7 +115,7 @@ export function Review() {
       onFavourite={async () => { if (!cur) return ''; try { await api(`/portfolio/photos/${cur.id}`, { body: { favourite: true } }); return 'Added to your portfolio favourites'; } catch (e) { return `Not added to favourites (${(e as Error).message})`; } }}
       delSub={`${s.shootName ?? 'This photo'} · photo ${s.index + 1} of ${s.queue.length}`}
       delWarn={inComps ? `It will be taken out of ${inComps} composition${inComps === 1 ? '' : 's'}, along with its ratings and tags.` : 'Its ratings and tags go with it.'}
-      onDelete={async () => { if (!cur) return; try { await api('/photos/remove', { body: { ids: [cur.id], originals: 'keep' } }); refreshSummary(); await move(s.index + 1); } catch (e) { setSaveErr(`Not deleted (${(e as Error).message}).`); } }}
+      onDelete={async () => { if (!cur) return; try { await api('/photos/remove', { body: { ids: [cur.id] } }); refreshSummary(); await move(s.index + 1); } catch (e) { setSaveErr(`Not deleted (${(e as Error).message}).`); } }}
       error={saveErr}
     />
     {favModal}

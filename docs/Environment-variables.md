@@ -23,7 +23,7 @@ Two layers. The **stack variables** are set in `.env` (or in Portainer's stack f
 | `OIDC_ALLOW_HTTP` | `false` | `true` allows an OpenID Connect server on plain `http://`, on a network you trust. |
 | `SESSION_DAYS` | `14` | How long a sign-in lasts (renewed by use). |
 | `ALLOWED_HOSTS` | empty | Comma-separated public host names (for example `frames.example.com`), needed only when a reverse proxy rewrites the `Host` header. |
-| `ALLOW_SIGNUPS` | `true` | `false` turns off self-service accounts: someone on the allow-list who has no account yet is refused, and only people an administrator has added, or who already have an account, can sign in. |
+| `ALLOW_SIGNUPS` | `true` | `false` turns off self-service accounts: someone from a listed domain who has no account yet is refused, addresses in `AUTH_ALLOW` make no accounts, and only people an administrator has added, or who already have an account, can sign in. |
 | `TUNNEL_TOKEN` | empty | The token of a tunnel you made in the Cloudflare dashboard (see [Cloudflare tunnel](Cloudflare-tunnel)). Pre-fills Settings, Cloudflare tunnel and turns the tunnel on; it wins over what was saved in the app. |
 | `CLOUDFLARE_API_TOKEN` | empty | Turns on the environment-configured Cloudflare tunnel (below). A scoped API token: *Account > Cloudflare Tunnel: Edit*, *Account > Access: Apps and Policies: Edit*, *Zone > DNS: Edit*, *Zone > Zone: Read*. Kept in the environment only, never written to the database. |
 | `CLOUDFLARE_ACCOUNT_ID` | empty | Your Cloudflare account id (32 letters and numbers, in the dashboard). |

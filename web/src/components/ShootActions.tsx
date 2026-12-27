@@ -14,7 +14,7 @@ export function ShootActions({ name, count, aiOn, onAnalyse, onDelete, onAddPhot
   }, [open]);
   const run = async (remove: boolean) => {
     setOpen(false);
-    if (remove && !await confirmAction(`Remove “${name}” and all ${count} photos from Frames?\n\nTheir reviews, tags and composition placements will be removed. Shared links will stop working. Original files are kept. You can restore the shoot during the recovery period.`)) return;
+    if (remove && !await confirmAction(`Remove “${name}” and all ${count} photos from Frames?\n\nTheir reviews, tags and composition placements will be removed. Shared links will stop working. You can restore the photos from Recently removed during the recovery period; after that, Frames deletes its own copies of the files (uploads and cloud copies). Files in your library folders and your cloud account aren’t touched.`)) return;
     setBusy(true); setMessage('');
     try { if (remove) await onDelete(); else setMessage(await onAnalyse()); }
     catch (error) { setMessage((error as Error).message); }

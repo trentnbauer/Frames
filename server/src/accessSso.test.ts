@@ -9,9 +9,9 @@ import { cleanup, makeEnv, type Env } from './testutil.js';
 /** Cloudflare Access as a sign-in provider: the signed token Access adds to each request is the login. */
 const TEAM = 'team.example.test', AUD = 'a'.repeat(64);
 let env: Env, sys: DB, certs: http.Server, key: CryptoKey;
-const token = (o: { email?: string | null; aud?: string; name?: string; iat?: number } = {}) =>
+const token = (o: { sub?: string; email?: string | null; aud?: string; name?: string; iat?: number } = {}) =>
   new SignJWT({ ...(o.email === null ? {} : { email: o.email ?? 'alice@x.test' }), ...(o.name ? { name: o.name } : {}) })
-    .setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuer(`https://${TEAM}`).setAudience(o.aud ?? AUD).setSubject('cf-user-1').setIssuedAt(o.iat).setExpirationTime('5m').sign(key);
+    .setProtectedHeader({ alg: 'RS256', kid: 'k1' }).setIssuer(`https://${TEAM}`).setAudience(o.aud ?? AUD).setSubject(o.sub ?? 'cf-user-1').setIssuedAt(o.iat).setExpirationTime('5m').sign(key);
 const get = (url: string, headers: Record<string, string> = {}) => env.app.inject({ url, headers });
 const flowOf = (r: { headers: Record<string, unknown> }) => String(([] as string[]).concat(r.headers['set-cookie'] as string[]).find((c) => c?.startsWith('frames_flow=')) ?? '').split(';')[0];
 const cookieFrom = (r: { headers: Record<string, unknown> }) => String(([] as string[]).concat(r.headers['set-cookie'] as string[]).find((c) => c?.startsWith(SESSION_COOKIE)) ?? '').split(';')[0];
@@ -56,7 +56,7 @@ describe('Cloudflare Access as a sign-in provider', () => {
     expect(me.user).toMatchObject({ email: 'alice@x.test', name: 'Alice A', provider: 'cf' });
   });
   it('still checks the allow-list: an email that is not on it is refused', async () => {
-    const h = { 'cf-access-jwt-assertion': await token({ email: 'mallory@evil.test' }) };
+    const h = { 'cf-access-jwt-assertion': await token({ sub: 'someone-else', email: 'mallory@evil.test' }) };
     const login = await get('/auth/login/cf', h);
     const back = await get((login.headers.location as string).replace(/^https?:\/\/[^/]+/, ''), { ...h, cookie: flowOf(login) });
     expect(back.statusCode).toBe(403);

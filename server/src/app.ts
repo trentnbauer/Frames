@@ -22,7 +22,7 @@ import { aiConfig, getSecret } from './ai.js';
 import { serveDerivative } from './imageServe.js';
 import { mfaRequired, factorVerified } from './mfa.js';
 import { registerMfa } from './routes/mfa.js';
-import { createAuth, isAuthPath, sessionUser, sessionIdOf } from './auth.js';
+import { createAuth, isAuthPath, listToAccounts, sessionUser, sessionIdOf } from './auth.js';
 import { active as turnstileOn, anyActive, isHuman, ready as turnstileReady } from './turnstile.js';
 import { accessLine, accessLogOn, appsec, crowdsecOn, decisionFor, isProbe, pullDecisions, report as reportCs, STREAM_EVERY_MS } from './crowdsec.js';
 import { syncEdge } from './crowdsecEdge.js';
@@ -108,6 +108,7 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
   const tenants = createTenants(sys, baseCfg, ownerDb);
   // An env file (FRAMES_CONFIG_SYSTEM / FRAMES_CONFIG_OWNER) wins over what was saved in the app, every start.
   for (const p of applyEnvConfig(sys, ownerDb).problems) console.error(p);
+  listToAccounts(sys, baseCfg.allowSignups !== false);
   const db = tenantProxy<DB>(() => tenants.current().db);
   const cfg = tenantProxy<AppCfg>(() => tenants.currentOrNull()?.cfg ?? baseCfg);
   handleRewrite = portfolioHandleRewrite(sys);
@@ -728,7 +729,7 @@ export function buildApp(ownerDb: DB, baseCfg: AppCfg) {
   startup.push(setTimeout(() => { if (loadTunnel(sys).enabled) tunnelRunner.start(); ctx.tunnelRefresh?.(); }, 1500));
   startup.push(setTimeout(() => { for (const t of tenants.all()) tenants.run(t, () => kickAi(t)); }, 2000)); // and so does AI analysis, where it left off
   const cleanLowRatings = () => {
-    try { for (const tenant of tenants.all()) { try { tenants.run(tenant, () => { pruneRecovery(tenant.db); autoRemoveLowRated(tenant.db, tenant.cfg); }); } catch (error) { console.error('Automatic photo cleanup failed', error instanceof Error ? error.message : 'Unknown error'); } } } catch (error) { console.error('Automatic photo cleanup could not load libraries', error instanceof Error ? error.message : 'Unknown error'); }
+    try { for (const tenant of tenants.all()) { try { tenants.run(tenant, () => { pruneRecovery(tenant.db, tenant.cfg.dataDir); autoRemoveLowRated(tenant.db, tenant.cfg); }); } catch (error) { console.error('Automatic photo cleanup failed', error instanceof Error ? error.message : 'Unknown error'); } } } catch (error) { console.error('Automatic photo cleanup could not load libraries', error instanceof Error ? error.message : 'Unknown error'); }
   };
   startup.push(setTimeout(cleanLowRatings, 2000));
   const cleanupTimer = setInterval(cleanLowRatings, 60_000); cleanupTimer.unref();

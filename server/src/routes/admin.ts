@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { zipOne } from '../zip.js';
-import { setSessionDays, cleanAllow, isAllowed, loadAuth, saveAuth, sessionAgeMs, sessionCookie } from '../auth.js';
+import { setSessionDays, listToAccounts, loadAuth, sessionAgeMs, sessionCookie } from '../auth.js';
 import type { Ctx, Row } from '../ctx.js';
 import { getSetting, setSetting, type DB } from '../db.js';
 import { buildEnvFile, collectEnvConfig, envConfigLoaded, isSecretName, isStateVar, snapshot } from '../envConfig.js';
@@ -68,6 +68,7 @@ export function eraseUserData(x: Ctx, id: number) {
   x.tunnelRefresh?.();
 }
 
+const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 export function registerAdmin(app: FastifyInstance, x: Ctx) {
   const { sys } = x;
   const me = (req: any) => req.authUser as User;
@@ -363,7 +364,8 @@ export function registerAdmin(app: FastifyInstance, x: Ctx) {
     const all: [string, string][] = [];
     buildEnvFile(sys, x.tenants.owner().db, { pairs: all });
     // Who passed the sign-in test is a result Frames records and the file may carry (it makes that person the owner of a new install). It is not a setting to keep in step, so it is left out of the comparison.
-    const result = (k: string) => /^FRAMES_SYSTEM__auth__testedBy__/.test(k);
+    // AUTH_ALLOW likewise: its addresses become accounts, which are then managed in the app.
+    const result = (k: string) => /^FRAMES_SYSTEM__auth__testedBy__/.test(k) || k === 'AUTH_ALLOW';
     const pairs = all.filter(([k]) => !result(k));
     const env = process.env;
     // A secret is never sent, in either column: only whether it is set. Anything that might hold one is treated as one (and the whole-config variables, which hold every secret).
@@ -410,6 +412,7 @@ export function registerAdmin(app: FastifyInstance, x: Ctx) {
     });
     if (b.apply === true) {
       for (const i of items) setSetting(i.db, i.key, i.value);
+      listToAccounts(sys, x.cfg.allowSignups !== false);
       console.warn(`env file imported by administrator ${me(req).id}: ${items.length} settings`);
     }
     return { rows, problems, counts: { new: rows.filter((r) => r.status === 'new').length, changes: rows.filter((r) => r.status === 'changes').length, same: rows.filter((r) => r.status === 'same').length }, applied: b.apply === true ? items.length : 0 };
@@ -427,16 +430,14 @@ export function registerAdmin(app: FastifyInstance, x: Ctx) {
       .send(buildEnvFile(sys, x.tenants.owner().db, { version: x.cfg.version, date: new Date() }));
   });
 
-  // Add someone before they ever sign in. They are also put on the allow-list, which is what lets an account in at all.
+  // Add someone before they ever sign in. The accounts are the allowed list, so this is what lets them in.
   app.post('/api/admin/users', async (req, rep) => {
     const b = (req.body ?? {}) as Row;
     const email = String(b.email ?? '').trim().toLowerCase();
-    if (!/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(email)) return rep.code(400).send({ error: 'Enter a valid email address.' });
+    if (!EMAIL.test(email)) return rep.code(400).send({ error: 'Enter a valid email address.' });
     if (listUsers(sys).some((u) => u.email.toLowerCase() === email)) return rep.code(409).send({ error: 'That person already has an account.' });
     const u = invite(sys, email, b.role === 'admin' ? 'admin' : b.role === 'guest' ? 'guest' : 'member');
     const conf = loadAuth(sys);
-    const already = isAllowed({ provider: '', sub: '', email, emailVerified: true }, conf.allow);
-    if (!already) saveAuth(sys, { ...conf, allow: cleanAllow([...conf.allow, email]) });
     // If mail works, tell them: a general email with the address to sign in at.
     let emailed = false;
     const base = (conf.publicUrl || '').replace(/\/+$/, '');
@@ -445,7 +446,7 @@ export function registerAdmin(app: FastifyInstance, x: Ctx) {
       const r = await sendMail(sys, { to: email, template: 'general', type: 'invite', params: { ...footer(sys, inviter.name, base), subject: `${inviter.name} invited you to Frames`, preheader: 'You have been invited to a photography archive', eyebrow: 'Invitation', title: 'You’re invited', name: email.split('@')[0], body: `${inviter.name} invited you to their Frames, a private place to keep, rate and plan prints of photographs. Sign in with this email address: you will be sent a one-time code, no password needed.`, button_label: 'Open Frames', button_url: `${base}/signin`, fine_print: 'If you were not expecting this, you can ignore it.', image_url: '', image_alt: '', note: typeof b.note === 'string' ? b.note.slice(0, 400) : '', note_from: typeof b.note === 'string' && b.note ? inviter.name : '' } });
       emailed = r.ok;
     }
-    return rep.code(201).send({ ...dto(u), allowedList: already ? 'already' : 'added', emailed }); // whether they had to be put on the allowed list
+    return rep.code(201).send({ ...dto(u), emailed });
   });
 
   app.patch('/api/admin/users/:id', async (req, rep) => {
@@ -468,7 +469,13 @@ export function registerAdmin(app: FastifyInstance, x: Ctx) {
       if (!validFolder(f)) return bad('A folder name uses lowercase letters, numbers, dots, dashes and underscores, and starts with a letter or number.');
       if (listUsers(sys).some((o) => o.id !== id && o.folder === f)) return bad('Someone else already uses that folder.');
     }
+    const email = b.email === undefined ? undefined : String(b.email ?? '').trim().toLowerCase();
+    if (email !== undefined) {
+      if (!EMAIL.test(email)) return bad('Everyone needs an email address. Enter a valid one.');
+      if (listUsers(sys).some((o) => o.id !== id && o.email.toLowerCase() === email)) return rep.code(409).send({ error: 'Another account already uses that address.' });
+    }
     updateUser(sys, id, {
+      ...(email ? { email } : {}),
       ...(b.role ? { role: b.role } : {}), ...(typeof b.disabled === 'boolean' ? { disabled: b.disabled } : {}),
       ...(b.folder !== undefined ? { folder: String(b.folder).trim() } : {}), ...(typeof b.name === 'string' ? { name: b.name.trim().slice(0, 100) } : {}),
     });

@@ -48,7 +48,7 @@ export function RemovalReview({ onChanged }: { onChanged: () => void }) {
         </svg>
         <div className="removal-scores">{history.map((review,index) => <div key={index}><strong>{review.rating}<small> / 5</small></strong><span>Session {review.session}</span><time dateTime={review.date}>{new Date(review.date).toLocaleDateString('en-AU')}</time></div>)}</div>
         <div className="removal-actions"><button type="button" className="btn outline" disabled={busy} onClick={() => void act('keep')}>Keep</button><button type="button" className="btn danger" disabled={busy} onClick={() => void act('delete')}><WarningIcon />Remove…</button></div>
-        <small className="muted">Keep dismisses this suggestion until another rating. Remove asks for confirmation. Original files are kept.</small>
+        <small className="muted">Keep dismisses this suggestion until another rating. Remove asks for confirmation. Removed photos can be restored from Recently removed.</small>
         {error && <p role="alert" className="reason">{error}</p>}
       </div>
     </div>

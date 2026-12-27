@@ -181,23 +181,23 @@ export function useSignin(ctx: Ctx): Section {
       ] },
       { title: 'Access control', rows: [
         { id: 'requireSignin', t: 'toggle', label: 'Require sign-in', hint: 'Off: anyone who can reach Frames can use it. Test a method first.', value: !!a.data?.enabled && !a.data?.disabledByEnv, env: a.data?.disabledByEnv ? 'AUTH_DISABLE' : undefined, togDisabled: a.data?.disabledByEnv ? 'All sign-in is switched off by AUTH_DISABLE on this server' : undefined, set: async (v: boolean) => { await act(ctx, () => api('/auth/config', { method: 'PUT', body: { enabled: v } })); a.reload(); } },
-        { id: 'allowList', t: 'link', label: 'Who is allowed in and the public address', hint: 'The allowed list and the address sign-in comes back to.', meta: 'Open', act: () => configure() },
+        { id: 'allowList', t: 'link', label: 'Who is allowed in and the public address', hint: 'The allowed list (from the accounts under Members) and the address sign-in comes back to.', meta: 'Open', act: () => configure() },
       ] },
     ],
   };
 }
 
 /* ------------------------------------------------------------ Members */
-type U = { id: number; name: string; email: string; role: 'admin' | 'member' | 'guest'; disabled: boolean; invited: boolean; created: string; photos: number; bytes: number };
+type U = { id: number; name: string; email: string; provider: string; role: 'admin' | 'member' | 'guest'; disabled: boolean; invited: boolean; created: string; photos: number; bytes: number };
 function Invite({ ctx, reload }: { ctx: Ctx; reload: () => void }) {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('Member');
   const [note, setNote] = useState('');
   const [err, setErr] = useState('');
   const ok = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
-  const send = async () => { try { await api('/admin/users', { body: { email: email.trim(), role: roleKey(role), note } }); ctx.toast(`Invite sent to ${email.trim()} · added to the allowed list`); ctx.modal(null); reload(); } catch (e) { setErr(msg(e)); } };
+  const send = async () => { try { await api('/admin/users', { body: { email: email.trim(), role: roleKey(role), note } }); ctx.toast(`Invite sent to ${email.trim()} · added to Members, so they can sign in`); ctx.modal(null); reload(); } catch (e) { setErr(msg(e)); } };
   return (
-    <Modal title="Invite someone" sub="They are added to the allowed list and sent an email if email is set up." width={540} onClose={close(ctx)} foot={<><span className="grow" /><button className="btn primary" disabled={!ok} onClick={() => void send()}>Send invite</button></>}>
+    <Modal title="Invite someone" sub="They get an account, which puts them on the allowed list, and are sent an email if email is set up." width={540} onClose={close(ctx)} foot={<><span className="grow" /><button className="btn primary" disabled={!ok} onClick={() => void send()}>Send invite</button></>}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 14 }}>
         <input className="field-in" autoFocus value={email} placeholder="name@example.com" aria-label="Email address" onChange={(e) => setEmail(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && ok) void send(); }} />
         <div className="seg" role="group" aria-label="Role" style={{ alignSelf: 'flex-start' }}><SegSlider />{ROLES.map((r) => <button key={r} className={role === r ? 'on' : ''} aria-pressed={role === r} onClick={() => setRole(r)}>{r}</button>)}</div>
@@ -227,7 +227,7 @@ export function useMembers(ctx: Ctx): Section {
         { id: 'pStorage', t: 'meter', label: 'Storage used', hint: users.filter((u) => u.bytes > 0).map((u) => `${first(u)} ${gb(u.bytes)}`).join(' · ') || 'Nothing yet', pct: disk?.total ? ((disk.total - disk.free) / disk.total) * 100 : 0, text: disk?.total ? `${gb(disk.total - disk.free)} of ${gb(disk.total)}` : gb(total) },
         ...users.map((u): R => ({
           id: `u${u.id}`, t: 'select', icon: (u.name || u.email).split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 2).toUpperCase(), label: u.name || u.email,
-          hint: `${u.email}${u.id === me?.id ? ' · you' : u.invited ? ` · invited ${fmtDate(u.created, { day: 'numeric', month: 'short' })}` : ''}${u.disabled ? ' · switched off' : ''}${u.role === 'guest' ? ' · guests store nothing' : ` · ${gb(u.bytes)} · ${u.photos.toLocaleString()} photos`}`,
+          hint: `${u.email || (u.provider === 'emergency' ? 'temporary' : 'No email address: add one under Manage people')}${u.id === me?.id ? ' · you' : u.invited ? ` · invited ${fmtDate(u.created, { day: 'numeric', month: 'short' })}` : ''}${u.disabled ? ' · switched off' : ''}${u.role === 'guest' ? ' · guests store nothing' : ` · ${gb(u.bytes)} · ${u.photos.toLocaleString()} photos`}`,
           opts: ROLES, value: ROLE[u.role], set: async (v: string) => { await act(ctx, () => api(`/admin/users/${u.id}`, { method: 'PATCH', body: { role: roleKey(v) } })); d.reload(); },
         })),
       ] },

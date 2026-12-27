@@ -13,6 +13,7 @@ type Recovery = {
   removedAt: string;
   expiresAt: string;
   originalAvailable: boolean;
+  deletesFile?: boolean;
   reviews: number;
 };
 type Change = { id: number; label: string; createdAt: string; undoneAt: string | null };
@@ -47,7 +48,7 @@ function DesktopActivity() {
   return (
     <div className="page-shell">
       <h1 className="serif">Recently removed & changes</h1>
-      <p className="muted">Recover metadata and ratings during your recovery period. Original files stay unchanged.</p>
+      <p className="muted">Restore photos, with their ratings and tags, during your recovery period. When it ends, Frames deletes its own copy of the file (an upload or a cloud copy). Files in your library folders and your cloud account aren’t touched.</p>
       <div className="workflow-shortcuts">
         <label>
           Recovery days
@@ -65,7 +66,7 @@ function DesktopActivity() {
           className="btn outline"
           disabled={busy || !days}
           onClick={async () => {
-            if ((await confirmAction('Update recovery retention? Entries older than this period will expire. Original files stay unchanged.')))
+            if ((await confirmAction('Update recovery retention? Photos removed longer ago than this can no longer be restored, and Frames deletes its own copies of their files at once.')))
               void run(async () => {
                 await api('/recovery/settings', { method: 'PUT', body: { days: Number(days) } });
                 retention.reload();
@@ -98,7 +99,7 @@ function DesktopActivity() {
                 <strong>{photo.title || photo.file}</strong>
                 <small>
                   {photo.reviews} reviews · {Math.max(0, Math.ceil((Date.parse(photo.expiresAt) - Date.now()) / 86400000))} days left ·{' '}
-                  {photo.originalAvailable ? 'Original available' : 'Original disconnected'}
+                  {!photo.originalAvailable ? 'Original disconnected' : photo.deletesFile ? 'File deleted after that' : 'File stays on disk'}
                 </small>
               </div>
               <button

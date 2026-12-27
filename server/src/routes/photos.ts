@@ -305,7 +305,7 @@ export function registerPhotos(app: FastifyInstance, x: Ctx) {
     const result = db.transaction(() => {
       const settings = loadSettings(db);
       if (!settings.archiveSuggest || !deleteSuggestions(db, settings.sessions, settings.deleteBelow, 1, id).length) return null;
-      return removePhotos(db, cfg, [id], 'keep');
+      return removePhotos(db, cfg, [id]);
     })();
     if (!result) return rep.code(409).send({ error: 'This photo is no longer eligible for removal. Shared shoots and compositions are protected.' });
     return result;
@@ -320,7 +320,7 @@ export function registerPhotos(app: FastifyInstance, x: Ctx) {
     const ids = ((req.body ?? {}) as Row).ids;
     if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || !ids.every((n) => Number.isInteger(n))) return rep.code(400).send({ error: 'Send up to 500 photograph ids.' });
     const o = ((req.body ?? {}) as Row).originals;
-    return removePhotos(db, cfg, ids as number[], o === 'trash' ? 'trash' : o === 'keep' ? 'keep' : 'delete');
+    return removePhotos(db, cfg, ids as number[], o === 'keep' ? 'keep' : 'delete');
   });
   app.delete('/api/photos/:id', async (req, rep) => {
     const id = num((req.params as Row).id);

@@ -163,7 +163,7 @@ function DesktopPhoto() {
         description={p.description || (ai && p.aiSuggestion?.description) || ''}
         detailFields={[['camera', 'Camera', 'Camera', p.camera], ['lens', 'Lens', 'Lens', p.lens], ['aperture', 'Aperture', 'f/–', p.aperture ? `f/${p.aperture}` : '']].map(([k, t, ph, val]) => ({ kind: k === 'camera' || k === 'lens' ? k : '', onCommit: (v: string) => { if (v !== String(val)) void patch({ [k]: v }); }, value: val, title: `${t} · click to edit`, ph, size: Math.max(3, String(val || ph).length), onChange: () => undefined, onBlur: (e: React.FocusEvent<HTMLInputElement>) => { const v = e.target.value.trim(); if (v !== String(val)) void patch(k === 'aperture' ? { aperture: Number(v.replace(/^f\//i, '')) || null } : { [k]: v }); } }))}
         delSub={`${p.title || p.file} · ${shoot?.name ?? ''}`} delWarn={`${[inComps.length ? `${inComps.length} composition${inComps.length === 1 ? '' : 's'}` : '', inPf.data?.state !== 'none' ? 'your portfolio' : ''].filter(Boolean).join(' and ').replace(/^(.+)$/, 'It will be taken out of $1, along with its ratings and tags.') || 'Its ratings and tags go with it.'}`}
-        onDelete={async () => { await api('/photos/remove', { body: { ids: [p.id], originals: 'keep' } }); refreshSummary(); step(1); }}
+        onDelete={async () => { await api('/photos/remove', { body: { ids: [p.id] } }); refreshSummary(); step(1); }}
       />
     </div>
   );

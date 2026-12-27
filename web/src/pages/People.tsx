@@ -33,10 +33,10 @@ export function People({ onInvite }: { onInvite?: (open: () => void) => void }) 
       {msg && <div className="banner" role={msg.ok ? 'status' : 'alert'}><span className={msg.ok ? '' : 'reason'}>{msg.text}</span></div>}
       {inviting && (
         <SCard style={{ marginBottom: 12 }}>
-          <SRow title="Add someone" hint="They are also put on the allowed list under Sign-in & access, and their first sign-in with this verified email address claims the account.">
+          <SRow title="Add someone" hint="Accounts are the allowed list, so this lets them in, through Cloudflare Access too. Their first sign-in with this verified email address claims the account.">
             <input aria-label="Email address" type="email" className="pin" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
             <PSelect label="Role" value={role} set={setRole} options={[['member', 'Member'], ['guest', 'Guest only'], ['admin', 'Admin']]} />
-            <button className="pill primary" disabled={!email.includes('@')} onClick={() => act(async () => { const r = await api<{ allowedList: 'added' | 'already' }>('/admin/users', { body: { email, role } }); const mail = email.trim().toLowerCase(); setEmail(''); setInviting(false); setMsg({ ok: true, text: r.allowedList === 'added' ? `Added ${mail}, and put them on the allowed list under Sign-in & access.` : `Added ${mail}. They were already on the allowed list under Sign-in & access.` }); })}>Add</button>
+            <button className="pill primary" disabled={!email.includes('@')} onClick={() => act(async () => { await api('/admin/users', { body: { email, role } }); const mail = email.trim().toLowerCase(); setEmail(''); setInviting(false); setMsg({ ok: true, text: `Added ${mail}. They can sign in now.` }); })}>Add</button>
           </SRow>
         </SCard>
       )}
@@ -57,6 +57,7 @@ export function People({ onInvite }: { onInvite?: (open: () => void) => void }) 
               {isOpen && (
                 <div className="sdetail">
                   <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>Added {fmtDate(u.created, { day: 'numeric', month: 'short', year: 'numeric' })}{u.provider ? ` · signs in with ${u.provider}` : ''}. The size counts what Frames holds for them, not the photographs in their read-only folder.</p>
+                  {u.provider !== 'emergency' && <EmailField u={u} patch={patch} />}
                   {u.id !== 1 && <FolderField u={u} root={root} patch={patch} />}
                   <div className="sfoot">
                     {u.role !== 'guest' && u.provider !== 'emergency' && <button className="ghost" onClick={async () => {
@@ -80,10 +81,24 @@ export function People({ onInvite }: { onInvite?: (open: () => void) => void }) 
       <SCard>
         <SRow title="Members can see each other’s shoots" hint="Names, dates and counts of other members’ photoshoots, on the Photoshoots page. Never the photographs."><PSwitch label="Members can see each other’s shoots" on={!!inst.data?.membersSeeShoots} set={async (v) => { await api('/admin/instance', { method: 'PUT', body: { membersSeeShoots: v } }); inst.reload(); }} /></SRow>
       </SCard>
-      <p className="muted" style={{ fontSize: 12.5, margin: '8px 0 0' }}>A member’s photographs are read from <span className="mono">{root}/&lt;their folder&gt;</span>; they can also upload and use cloud sync. {d.data.signups ? 'New people on the allow-list get an account the first time they sign in.' : 'New accounts are closed (Sign-in & access): only the people added here, and those who already have one, can sign in.'}</p>
+      <p className="muted" style={{ fontSize: 12.5, margin: '8px 0 0' }}>A member’s photographs are read from <span className="mono">{root}/&lt;their folder&gt;</span>; they can also upload and use cloud sync. {d.data.signups ? 'People you add here can sign in; if anyone may sign in, new people get an account the first time they do.' : 'New accounts are closed (Sign-in & access): only the people added here, and those who already have one, can sign in.'}</p>
 
       <PrivacyEditor />
     </>
+  );
+}
+
+/** Everyone needs an address: it is what puts them on the allowed list. */
+function EmailField({ u, patch }: { u: Person; patch: (u: Person, body: Record<string, unknown>, ok?: string) => Promise<void> }) {
+  const [email, setEmail] = useState(u.email);
+  useEffect(() => setEmail(u.email), [u.email]);
+  const ok = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
+  return (
+    <form style={{ fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }} onSubmit={(e) => { e.preventDefault(); if (ok) void patch(u, { email }, 'Saved. The allowed list uses the new address.'); }}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>Email (required) <input className="pin" type="email" required aria-label={`${u.name || u.email} email`} value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+      {email.trim() !== u.email && <button className="ghost" disabled={!ok}>Save</button>}
+      {!ok && <span className="reason" role="alert">Enter an email address. Without one they are not on the allowed list.</span>}
+    </form>
   );
 }
 

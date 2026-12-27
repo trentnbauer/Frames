@@ -7,7 +7,7 @@ import * as oidc from 'openid-client';
 import { getSecret, setSecret } from './ai.js';
 import type { AppCfg } from './ctx.js';
 import { getSetting, setSetting, type DB } from './db.js';
-import { getUser, OWNER_ID, type User } from './users.js';
+import { accountEmails, findByEmail, findByIdentity, getUser, invite, linkedEmails, OWNER_ID, signupsOn, type User } from './users.js';
 import { active } from './turnstile.js';
 import { failedSignIn } from './crowdsec.js';
 
@@ -81,6 +81,30 @@ export function isAllowed(who: Pick<Identity, 'provider' | 'sub' | 'email' | 'em
     const i = e.indexOf(':');
     return i > 0 && e.slice(0, i) === who.provider.toLowerCase() && e.slice(i + 1) === who.sub.toLowerCase();
   });
+}
+const isEmail = (e: string) => e.trim().indexOf('@') > 0;
+/** Whole domains and provider accounts saved before the list came from the accounts. They still work until they are taken off; none can be added. */
+export const olderEntries = (c: AuthConfig): string[] => c.allow.filter((e) => !isEmail(e));
+/** The allowed list, as shown and as Cloudflare Access gets it: everyone with an account, then the older entries. It is never edited: the accounts are. */
+export const allowedList = (db: DB): string[] => [...new Set([...accountEmails(db), ...linkedEmails(db), ...olderEntries(loadAuth(db))])];
+/** May this identity sign in while only the allowed list may? A person who has an account may; so may someone with the verified address of one. */
+export const onList = (db: DB, who: Pick<Identity, 'provider' | 'sub' | 'email' | 'emailVerified'>, c = loadAuth(db)): boolean =>
+  !!findByIdentity(db, who.provider, who.sub) || isAllowed(who, [...accountEmails(db), ...olderEntries(c)]);
+/**
+ * Email addresses that were typed into the list (before it came from the accounts), or are in AUTH_ALLOW, become accounts waiting for their
+ * first sign-in. While new accounts are off they are left alone, because someone who is only on the list could not sign in either.
+ */
+export function listToAccounts(db: DB, envAllows: boolean) {
+  const c = loadAuth(db), emails = c.allow.filter(isEmail).map((e) => e.trim().toLowerCase());
+  if (!emails.length) return;
+  const open = signupsOn(db, envAllows), waiting: string[] = [];
+  for (const e of new Set(emails)) {
+    const have = findByEmail(db, e);
+    if (!have && !open) waiting.push(e);
+    else if (!have) invite(db, e, getSetting<{ defaultRole?: string }>(db, 'instance', {}).defaultRole === 'guest' ? 'guest' : 'member');
+    else if (have.role === 'guest') db.prepare('UPDATE users SET added = 1 WHERE id = ?').run(have.id);
+  }
+  saveAuth(db, { ...c, allow: [...olderEntries(c), ...waiting] });
 }
 export const cleanAllow = (v: unknown): string[] => [...new Set((Array.isArray(v) ? v : String(v ?? '').split(/[\n,]/)).map((s) => String(s).trim()).filter(Boolean))].slice(0, 200).map((s) => s.slice(0, 200));
 

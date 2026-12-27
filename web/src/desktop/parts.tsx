@@ -45,9 +45,9 @@ export function ConfirmDialog({ title, sub, cta, onGo, onClose, thumbs }: { titl
 /** What to do with the photographs when a shoot is deleted: keep them (in no shoot) or remove them too. */
 export function DeleteShootDialog({ title, count, onKeep, onDelete, onClose }: { title: string; count: number; onKeep: () => void; onDelete: () => void; onClose: () => void }) {
   return (
-    <Modal title={title} sub="Either way, your original files aren’t touched. Removed photos go to Recently removed, where you can restore them." width={520} onClose={onClose}
+    <Modal title={title} sub="Removed photos go to Recently removed, where you can restore them." width={520} onClose={onClose}
       foot={<div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}><button className="btn outline" style={{ width: '100%', whiteSpace: 'normal', height: 'auto', minHeight: 40, padding: '8px 20px' }} onClick={onKeep}>Delete shoot, keep photos</button><button className="btn danger" style={{ width: '100%', whiteSpace: 'normal', height: 'auto', minHeight: 40, padding: '8px 20px' }} onClick={onDelete}><WarningIcon />Delete shoot, remove photos from Frames</button><button className="btn" style={{ width: '100%' }} onClick={onClose}>Cancel</button></div>}>
-      <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5 }}>Kept photographs stay in Frames with their ratings and tags, in no shoot, and show up in To do until you put them in one. Deleted photographs move to Recently removed for 30 days. Original files are never touched.</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5 }}>Kept photographs stay in Frames with their ratings and tags, in no shoot, and show up in To do until you put them in one. Removed photographs move to Recently removed. When their time there ends, Frames deletes its own copies of the files (uploads and cloud copies). Files in your library folders and your cloud account aren’t touched.</p>
     </Modal>
   );
 }
@@ -93,7 +93,7 @@ export function PickedBar({ ids, photos, shoots, onClear, onChanged, say }: { id
   const create = async (name: string) => { try { const made = await api<Shoot>('/shoots', { body: { name, photoIds: ids } }); setDlg(null); onClear(); onChanged(); say(`Moved ${ids.length} to “${made.name}”`); } catch (e) { setErr((e as Error).message); } };
   const move = async (to: Shoot) => { try { await api(`/shoots/${to.id}/move`, { body: { photoIds: ids } }); setDlg(null); onClear(); onChanged(); say(`Moved ${ids.length} to “${to.name}”`); } catch (e) { setErr((e as Error).message); } };
   const scan = async () => { setErr(''); setScanning(true); try { await api('/ai/run', { method: 'POST', body: { photoIds: ids } }); say(`Scanning ${ids.length} ${ids.length === 1 ? 'photograph' : 'photographs'} with AI`); onClear(); } catch (e) { setErr((e as Error).message); } finally { setScanning(false); } };
-  const remove = async () => { try { await api('/photos/remove', { body: { ids: removable, originals: 'keep' } }); setDlg(null); onClear(); onChanged(); refreshSummary(); say(`Moved ${removable.length} to Recently removed${blocked.length ? ` · ${blocked.length} protected, kept` : ''}`); } catch (e) { setErr((e as Error).message); setDlg(null); } };
+  const remove = async () => { try { await api('/photos/remove', { body: { ids: removable } }); setDlg(null); onClear(); onChanged(); refreshSummary(); say(`Moved ${removable.length} to Recently removed${blocked.length ? ` · ${blocked.length} protected, kept` : ''}`); } catch (e) { setErr((e as Error).message); setDlg(null); } };
   const plain = { height: 32, padding: '0 12px', color: 'var(--text)' } as const;
   const pill = { height: 40, padding: '0 18px', borderRadius: 999, boxShadow: 'inset 0 0 0 1px var(--outline)' } as const;
   return (
@@ -117,7 +117,7 @@ export function PickedBar({ ids, photos, shoots, onClear, onChanged, say }: { id
       )}
       {dlg === 'edit' && <BulkEdit ids={ids} onClose={() => setDlg(null)} onDone={onChanged} />}
       {dlg === 'comp' && <CompPicker ids={ids} onClose={() => setDlg(null)} onDone={(m) => { setDlg(null); onClear(); say(m); }} />}
-      {dlg === 'remove' && <ConfirmDialog title={`Remove ${removable.length} ${removable.length === 1 ? 'photo' : 'photos'}?`} thumbs={picked.filter((p) => removable.includes(p.id)).map((p) => imgUrl(p.id, 'thumb'))} sub="They’re removed from Frames and go to Recently removed, where you can restore them. The original files stay where they are." cta={`Remove ${removable.length} ${removable.length === 1 ? 'photo' : 'photos'}`} onGo={remove} onClose={() => setDlg(null)} />}
+      {dlg === 'remove' && <ConfirmDialog title={`Remove ${removable.length} ${removable.length === 1 ? 'photo' : 'photos'}?`} thumbs={picked.filter((p) => removable.includes(p.id)).map((p) => imgUrl(p.id, 'thumb'))} sub="They’re removed from Frames and go to Recently removed, where you can restore them. When their time there ends, Frames deletes its own copies of the files (uploads and cloud copies). Files in your library folders and your cloud account aren’t touched." cta={`Remove ${removable.length} ${removable.length === 1 ? 'photo' : 'photos'}`} onGo={remove} onClose={() => setDlg(null)} />}
     </>
   );
 }
